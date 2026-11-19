@@ -1,0 +1,367 @@
+{
+  "date": "2026-10-16T09:34:14.302Z",
+  "base": "http://127.0.0.1:8000/api/v1",
+  "checks": [
+    {
+      "name": "live registry and unavailable safety states",
+      "passed": true,
+      "details": [
+        {
+          "type": "start",
+          "status": "supported"
+        },
+        {
+          "type": "input",
+          "status": "supported"
+        },
+        {
+          "type": "end",
+          "status": "supported"
+        },
+        {
+          "type": "output",
+          "status": "supported"
+        },
+        {
+          "type": "answer",
+          "status": "supported"
+        },
+        {
+          "type": "if_else",
+          "status": "supported"
+        },
+        {
+          "type": "template",
+          "status": "supported"
+        },
+        {
+          "type": "assign",
+          "status": "supported"
+        },
+        {
+          "type": "aggregate",
+          "status": "supported"
+        },
+        {
+          "type": "list",
+          "status": "supported"
+        },
+        {
+          "type": "plugin",
+          "status": "needs_configuration"
+        },
+        {
+          "type": "http",
+          "status": "needs_configuration"
+        },
+        {
+          "type": "query",
+          "status": "supported"
+        },
+        {
+          "type": "calculate",
+          "status": "supported"
+        },
+        {
+          "type": "chart",
+          "status": "supported"
+        },
+        {
+          "type": "report",
+          "status": "supported"
+        },
+        {
+          "type": "iteration",
+          "status": "supported"
+        },
+        {
+          "type": "loop",
+          "status": "supported"
+        },
+        {
+          "type": "llm",
+          "status": "needs_configuration"
+        },
+        {
+          "type": "agent",
+          "status": "needs_configuration"
+        },
+        {
+          "type": "parameter_extractor",
+          "status": "needs_configuration"
+        },
+        {
+          "type": "question_classifier",
+          "status": "needs_configuration"
+        },
+        {
+          "type": "document_extractor",
+          "status": "supported"
+        },
+        {
+          "type": "knowledge_retrieval",
+          "status": "supported"
+        },
+        {
+          "type": "code",
+          "status": "unavailable"
+        },
+        {
+          "type": "human_approval",
+          "status": "unavailable"
+        },
+        {
+          "type": "trigger",
+          "status": "unavailable"
+        }
+      ]
+    },
+    {
+      "name": "save/GET/PUT retain layout, viewport, config and explicit variable references",
+      "passed": true,
+      "details": "workflow_89164b6b3ce54eaba3effe2004759778"
+    },
+    {
+      "name": "IF=true real output and inactive branch skipped",
+      "passed": true,
+      "details": {
+        "run_id": "run_04b3660479f746cf90978bd1cc2cbfbc",
+        "outputs": {
+          "text": "已通过 合成测试"
+        },
+        "events": [
+          {
+            "sequence": 1,
+            "type": "run.queued",
+            "node_id": null,
+            "status": "queued"
+          },
+          {
+            "sequence": 2,
+            "type": "run.started",
+            "node_id": null,
+            "status": "running"
+          },
+          {
+            "sequence": 3,
+            "type": "node.started",
+            "node_id": "start",
+            "status": "running"
+          },
+          {
+            "sequence": 4,
+            "type": "node.completed",
+            "node_id": "start",
+            "status": "succeeded"
+          },
+          {
+            "sequence": 5,
+            "type": "node.started",
+            "node_id": "decision",
+            "status": "running"
+          },
+          {
+            "sequence": 6,
+            "type": "node.completed",
+            "node_id": "decision",
+            "status": "succeeded"
+          },
+          {
+            "sequence": 7,
+            "type": "node.started",
+            "node_id": "yes",
+            "status": "running"
+          },
+          {
+            "sequence": 8,
+            "type": "node.completed",
+            "node_id": "yes",
+            "status": "succeeded"
+          },
+          {
+            "sequence": 9,
+            "type": "node.skipped",
+            "node_id": "no",
+            "status": "skipped"
+          },
+          {
+            "sequence": 10,
+            "type": "node.started",
+            "node_id": "merge",
+            "status": "running"
+          },
+          {
+            "sequence": 11,
+            "type": "node.completed",
+            "node_id": "merge",
+            "status": "succeeded"
+          },
+          {
+            "sequence": 12,
+            "type": "node.started",
+            "node_id": "answer",
+            "status": "running"
+          },
+          {
+            "sequence": 13,
+            "type": "node.completed",
+            "node_id": "answer",
+            "status": "succeeded"
+          },
+          {
+            "sequence": 14,
+            "type": "run.completed",
+            "node_id": null,
+            "status": "succeeded"
+          }
+        ]
+      }
+    },
+    {
+      "name": "IF=false real output and inactive branch skipped",
+      "passed": true,
+      "details": {
+        "run_id": "run_b6228d8750714007b004ff9156a5dcb6",
+        "outputs": {
+          "text": "未通过"
+        },
+        "events": [
+          {
+            "sequence": 1,
+            "type": "run.queued",
+            "node_id": null,
+            "status": "queued"
+          },
+          {
+            "sequence": 2,
+            "type": "run.started",
+            "node_id": null,
+            "status": "running"
+          },
+          {
+            "sequence": 3,
+            "type": "node.started",
+            "node_id": "start",
+            "status": "running"
+          },
+          {
+            "sequence": 4,
+            "type": "node.completed",
+            "node_id": "start",
+            "status": "succeeded"
+          },
+          {
+            "sequence": 5,
+            "type": "node.started",
+            "node_id": "decision",
+            "status": "running"
+          },
+          {
+            "sequence": 6,
+            "type": "node.completed",
+            "node_id": "decision",
+            "status": "succeeded"
+          },
+          {
+            "sequence": 7,
+            "type": "node.skipped",
+            "node_id": "yes",
+            "status": "skipped"
+          },
+          {
+            "sequence": 8,
+            "type": "node.started",
+            "node_id": "no",
+            "status": "running"
+          },
+          {
+            "sequence": 9,
+            "type": "node.completed",
+            "node_id": "no",
+            "status": "succeeded"
+          },
+          {
+            "sequence": 10,
+            "type": "node.started",
+            "node_id": "merge",
+            "status": "running"
+          },
+          {
+            "sequence": 11,
+            "type": "node.completed",
+            "node_id": "merge",
+            "status": "succeeded"
+          },
+          {
+            "sequence": 12,
+            "type": "node.started",
+            "node_id": "answer",
+            "status": "running"
+          },
+          {
+            "sequence": 13,
+            "type": "node.completed",
+            "node_id": "answer",
+            "status": "succeeded"
+          },
+          {
+            "sequence": 14,
+            "type": "run.completed",
+            "node_id": null,
+            "status": "succeeded"
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid variable reference rejected by real server",
+      "passed": true
+    },
+    {
+      "name": "missing required run input is rejected before scheduling",
+      "passed": true
+    },
+    {
+      "name": "missing referenced input fails with node.failed and no fabricated financial results",
+      "passed": true,
+      "details": {
+        "run_id": "run_bca616003c12444ea2b2c510457eee40",
+        "error": {
+          "code": "VARIABLE_NOT_FOUND",
+          "message": "Variable unavailable: inputs.approved",
+          "details": null
+        }
+      }
+    },
+    {
+      "name": "legacy copy conversion executes real plugin/Decimal/chart/report, preserves original and downloads checksummed artifacts",
+      "passed": true,
+      "details": {
+        "original_id": "workflow_163945f7148547d4bb7135edba9aff00",
+        "copy_id": "workflow_c4c9285c39ce4966971de0b11c3e7935",
+        "run_id": "run_79801925ee6f463f8adf535cf5ed64a1",
+        "dataset_id": "dataset_67ac7f13bbcd4b5888686a3d9df2087a",
+        "artifacts": [
+          {
+            "type": "xlsx",
+            "sha256": "102ddfbe8bac0387e52f9cd4f2911f9fe2012612e8922a7345e5387981f67b68"
+          },
+          {
+            "type": "docx",
+            "sha256": "698a1cd3144c78f6e2e4b41663843c77c9e8d73af69dc6363212f1743cfc09e7"
+          },
+          {
+            "type": "png",
+            "sha256": "40303130fc2c7d98b27d39c41a34bea0c0945494d6cbca6c0bdabd00a957149f"
+          }
+        ]
+      }
+    }
+  ],
+  "resources": {
+    "workflow": "workflow_89164b6b3ce54eaba3effe2004759778",
+    "last_run": "run_79801925ee6f463f8adf535cf5ed64a1",
+    "converted_copy": "workflow_c4c9285c39ce4966971de0b11c3e7935"
+  },
+  "passed": true
+}

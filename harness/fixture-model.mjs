@@ -1,0 +1,178 @@
+import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+
+const tools = new Set(['delegate_review', 'find_resources', 'search_knowledge', 'inspect_table', 'query_table', 'run_agent']);
+
+function contentOf(message) {
+  return Array.isArray(message.content) ? message.content : [{ type: 'text', text: message.content }];
+}
+
+function reply(input) {
+  const userText = input.messages.filter(m => m.role === 'user')
+    .flatMap(contentOf).filter(block => block.type === 'text').map(block => block.text).join('\n');
+  const blocks = input.messages.flatMap(contentOf);
+  const calls = new Map(blocks.filter(block => block.type === 'tool_use').map(block => [block.id, block.name]));
+  const outputs = new Map(blocks.filter(block => block.type === 'tool_result').map(block => [calls.get(block.tool_use_id), block]));
+  if (userText.includes('FIXTURE_FAIL')) throw new Error('scripted failure');
+  const textOf = (result) => Array.isArray(result.content)
+    ? result.content.map(block => block.text).join('\n') : result.content;
+  const value = (name) => JSON.parse(textOf(outputs.get(name)));
+  const ask = (name, args) => ({ type: 'tool_use', id: 'toolu_' + randomUUID().replaceAll('-', ''), name, input: args });
+  const say = (text) => ({ type: 'text', text });
+  if ([...outputs.values()].some(output => output.is_error)) return say('当前权限范围内无法完成该工具调用。');
+  const scopeProbe = process.env.ZHANGPU_VERIFY_FIXTURE === '1' && userText.match(/FIXTURE_SCOPE (\{[^\r\n]+\})/);
+  if (scopeProbe) {
+    const { name, args } = JSON.parse(scopeProbe[1]);
+    if (!tools.has(name) || name === 'delegate_review') throw new Error('unknown scope probe');
+    return outputs.has(name) ? say(JSON.stringify(value(name))) : ask(name, args);
+  }
+  const foreign = userText.match(/FIXTURE_FOREIGN (knowledge|dataset) ([a-zA-Z0-9_-]+)/);
+  if (foreign) {
+    if (!outputs.size) return foreign[1] === 'knowledge'
+      ? ask('search_knowledge', { library_id: foreign[2], query: '报销' })
+      : ask('inspect_table', { kind: 'dataset', id: foreign[2] });
+    return say('工具调用完成。');
+  }
+  const namedAgent = userText.match(/调用智能体[：:]\s*([^\r\n]+)/)?.[1].trim();
+  if (namedAgent) {
+    if (!outputs.size) return ask('find_resources', { kind: 'agent', query: namedAgent });
+    const choices = value('find_resources').items;
+    if (choices.length !== 1) return say(choices.length ? '有多个同名智能体。' : '未找到可调用的智能体。');
+    if (!outputs.has('run_agent')) return ask('run_agent', {
+      agent_id: choices[0].id, version_id: choices[0].version_id, prompt: '返回核对结果。',
+    });
+    const run = value('run_agent');
+    return say('智能体运行 ' + run.run_id + '，状态 ' + run.status + '。\n' + (run.output_excerpt ?? ''));
+  }
+  const knowledgeRequested = /报销|检索|规则/.test(userText);
+  const tableRequested = /台账|合计|汇总|金额/.test(userText);
+  if (!knowledgeRequested && !tableRequested) return say('你好，我是 Yai 主智能体。可以帮你查找已发布资料、核对表格或调用已发布智能体。');
+  if (!userText.includes('CHILD_REVIEW')) {
+    if (!outputs.size) return ask('delegate_review', { task: userText.slice(0, 3000) });
+    return say('核对结果（合成模型演示）\n' + textOf(outputs.get('delegate_review')));
+  }
+  if (knowledgeRequested && !outputs.has('search_knowledge')) {
+    return ask('search_knowledge', { query: userText.match(/检索词[：:]\s*([^\r\n；;]+)/)?.[1].trim() || '报销' });
+  }
+  if (tableRequested && !outputs.has('find_resources')) {
+    return ask('find_resources', { kind: 'dataset', query: '合成报销台账' });
+  }
+  const knowledge = knowledgeRequested ? value('search_knowledge').hits.map(hit => hit.text + ' [' + hit.source + ']') : [];
+  if (!tableRequested) return say(knowledge.join('\n') || '当前范围内未找到相关知识。');
+  const matches = value('find_resources').items;
+  if (matches.length !== 1) return say([...knowledge, matches.length ? '找到多张同名台账，请说明是哪一张。' : '未找到可用的报销台账。'].join('\n'));
+  const target = { kind: 'dataset', id: matches[0].id };
+  if (!outputs.has('inspect_table')) return ask('inspect_table', target);
+  const table = value('inspect_table');
+  const field = table.fields.find(field => field.name === '金额');
+  if (!field) return say([...knowledge, '未找到可核对的金额字段。'].join('\n'));
+  if (!outputs.has('query_table')) return ask('query_table', {
+    ...target, version_id: table.version_id,
+    query_json: JSON.stringify({ aggregates: [{ op: 'sum', field: field.name, name: 'total_amount' }] }),
+  });
+  const query = value('query_table');
+  return say([...knowledge, '金额合计 ' + (query.rows[0]?.total_amount ?? '无有效数字'), ...query.source_refs].join('\n'));
+}
+
+function slicingReply(input) {
+  const stage = input.response_format?.json_schema?.name;
+  const system = input.messages.find(message => message.role === 'system').content;
+  const user = input.messages.find(message => message.role === 'user').content;
+  const data = JSON.parse(user.match(/<stage_input>\s*(.*?)\s*<\/stage_input>/s)[1]);
+  const custom = system.includes('VERIFY_WORKSPACE_SLICING');
+  const expectedModel = stage === 'slicing_plan' && custom ? 'fixture-slicing-plan'
+    : stage === 'slicing_audit' && custom ? 'fixture-slicing-audit' : 'fixture-slicing-default';
+  if (input.model !== expectedModel || input.stream || input.tools?.length) throw new Error('wrong slicing route');
+  const verdicts = () => data.candidate.items.map(({ knowledge_id, semantic_checks }) => ({
+    knowledge_id, status: 'approved', semantic_checks,
+  }));
+  const coverage = () => data.sources.map(({ source_id }) => ({
+    object_type: 'source', object_id: source_id, disposition: 'represented', knowledge_ids: [], reason: '',
+  }));
+  switch (stage) {
+    case 'slicing_plan':
+      return { tasks: [{ task_key: 'verification-rule', title: '审批记录', core_source_ids: data.core_source_ids,
+        context_source_ids: [], task_type: '制度', requires_overview: false, overview_requirements: [],
+        required_conditions: [], branch_sets: [], image_occurrence_ids: [], source_state: 'current' }], need_context: [] };
+    case 'slicing_slice':
+      return { complete: true, items: [{
+        knowledge_id: 'fixture-approval', task_key: data.plan.tasks[0].task_key, title: '审批记录',
+        knowledge_layer: 'atomic_detail', parent_task_key: '', kind: '制度',
+        content: data.sources.map(source => source.text).join('\n'), source_ids: data.sources.map(source => source.source_id),
+        attachment_occurrence_ids: [], branches: [], status: 'approved',
+        semantic_checks: Object.fromEntries(['self_contained', 'conditions_complete', 'branches_valid', 'version_grounded',
+          'image_evidence_sufficient', 'intent_packaged', 'answer_scoped', 'source_claims_traceable'].map(key => [key, true])),
+      }], coverage: coverage(), issues: [] };
+    case 'slicing_audit':
+      if (system.includes('VERIFY_BLOCKING_AUDIT')) {
+        const issue = { rule: 'FIXTURE_BLOCKER', severity: 'blocker', status: 'open', message: '验证停止分支',
+          source_ids: data.sources.map(source => source.source_id), occurrence_ids: [] };
+        return { complete: false, verdicts: verdicts().map(verdict => ({ ...verdict, status: 'pending_review' })), issues: [issue] };
+      }
+      return { complete: true, verdicts: verdicts(), issues: [] };
+    case 'slicing_candidates':
+      return { assessed_ids: data.items.map(item => item.knowledge_id), pairs: [] };
+    case 'slicing_finalaudit':
+      return data.audit_facet === 'units' ? { complete: true, verdicts: verdicts(), issues: [] }
+        : { complete: true, coverage: coverage(), issues: [] };
+    default: throw new Error('unexpected slicing stage');
+  }
+}
+
+createServer(async (request, response) => {
+  const slicing = process.env.ZHANGPU_VERIFY_FIXTURE === '1' && request.url === '/v1/chat/completions';
+  if (request.method !== 'POST' || (request.url !== '/v1/messages' && !slicing)) {
+    response.writeHead(404).end();
+    return;
+  }
+  try {
+    let raw = '';
+    for await (const chunk of request) {
+      raw += chunk;
+      if (raw.length > 100000) throw new Error('fixture request too large');
+    }
+    const input = JSON.parse(raw);
+    if (slicing) {
+      const value = slicingReply(input);
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: JSON.stringify(value) },
+        finish_reason: 'stop' }], usage: { prompt_tokens: 120, completion_tokens: 80, total_tokens: 200 } }));
+      return;
+    }
+    if (!input.stream || input.model !== 'zhangpu-fixture' || 'dsh_session_log' in input ||
+        Object.keys(input).some(key => /inventory|telemetry/.test(key)) ||
+        !input.tools?.length || input.tools.some(tool => !tools.has(tool.name))) {
+      throw new Error('fixture request violates profile policy');
+    }
+    const block = reply(input);
+    if (process.env.ZHANGPU_VERIFY_FIXTURE === '1' && block.type === 'text' &&
+        input.messages.filter(message => message.role === 'user').flatMap(contentOf)
+          .some(part => part.type === 'text' && part.text.includes('FIXTURE_HOLD_FINAL'))) {
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const send = (type, properties = {}) => response.write(
+      'event: ' + type + '\ndata: ' + JSON.stringify({ type, ...properties }) + '\n\n',
+    );
+    send('message_start', { message: {
+      id: 'msg_' + randomUUID(), type: 'message', role: 'assistant', model: input.model,
+      content: [], stop_reason: null, usage: { input_tokens: 12, output_tokens: 0 },
+    } });
+    send('content_block_start', { index: 0, content_block: block.type === 'tool_use' ? { ...block, input: {} } : block });
+    if (block.type === 'tool_use') {
+      send('content_block_delta', { index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify(block.input) } });
+    }
+    send('content_block_stop', { index: 0 });
+    send('message_delta', {
+      delta: { stop_reason: block.type === 'tool_use' ? 'tool_use' : 'end_turn', stop_sequence: null },
+      usage: { output_tokens: 10 },
+    });
+    send('message_stop');
+    response.end();
+  } catch (error) {
+    if (process.env.ZHANGPU_HARNESS_DEBUG === '1') console.error(error.message);
+    if (!response.headersSent) response.writeHead(400, { 'Content-Type': 'application/json' });
+    response.end('{"type":"error","error":{"type":"invalid_request_error","message":"fixture rejected request"}}');
+  }
+}).listen(8263, '127.0.0.1');
+

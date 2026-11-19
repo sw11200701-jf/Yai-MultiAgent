@@ -1,0 +1,95 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "lib": [
+      "dom",
+      "dom.iterable",
+      "esnext"
+    ],
+    "allowJs": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "preserve",
+    "incremental": true,
+    "plugins": [
+      {
+        "name": "next"
+      }
+    ],
+    "paths": {
+      "@/*": [
+        "./*"
+      ]
+    }
+  },
+  "include": [
+    "**/*.ts",
+    "**/*.tsx",
+    ".next-agent-node-entry-v1-01d-20261030/types/**/*.ts",
+    ".next-agent-node-entry-v2-01d-20261030/types/**/*.ts",
+    ".next-agent-node-entry-v3-01d-20261030/types/**/*.ts",
+    ".next-final-delivery-v1-20261029/types/**/*.ts",
+    ".next-first-integrated-v1-20261028/types/**/*.ts",
+    ".next-first-integrated-v2-20261028/types/**/*.ts",
+    ".next-first-integrated-v3-20261028/types/**/*.ts",
+    ".next-first-integrated-v4-20261028/types/**/*.ts",
+    ".next-first-integrated-v5-20261029/types/**/*.ts",
+    ".next-message-after-skills-v1-01c-20261030/types/**/*.ts",
+    ".next-message-after-skills-v2-01c-20261030/types/**/*.ts",
+    ".next-message-after-skills-v3-01c-20261030/types/**/*.ts",
+    ".next-message-after-skills-v4-01c-20261030/types/**/*.ts",
+    ".next-office-after-current-v2-01c-20261029/types/**/*.ts",
+    ".next-reasoning-vision-repair-v1-01d-20261030/types/**/*.ts",
+    ".next-reasoning-vision-v1-01c-20261030/types/**/*.ts",
+    ".next-round2-final/types/**/*.ts",
+    ".next-round2-responsive/types/**/*.ts",
+    ".next-round2/types/**/*.ts",
+    ".next-skills-office-v1-01c-20261029/types/**/*.ts",
+    ".next-skills-office-v2-01c-20261030/types/**/*.ts",
+    ".next-structured-panels-v1-01d-20261030/types/**/*.ts",
+    ".next-ui-drag-20261021/types/**/*.ts",
+    ".next-ui-fix-production-20261020/types/**/*.ts",
+    ".next-ui-preview-20261020/types/**/*.ts",
+    ".next-ui-recheck-20261020/types/**/*.ts",
+    ".next-ui-regression-20261020/types/**/*.ts",
+    ".next-ui-revoke-20261021/types/**/*.ts",
+    ".next-ui-revoke-v2-20261021/types/**/*.ts",
+    ".next-ui-verified-20261020/types/**/*.ts",
+    ".next-user-chat-home-no-skill-v1-01d-20261030/types/**/*.ts",
+    ".next-user-chat-home-no-skill-v2-01d-20261030/types/**/*.ts",
+    ".next-user-chat-home-no-skill-v3-01d-20261030/types/**/*.ts",
+    ".next-user-chat-home-no-skill-v4-01d-20261030/types/**/*.ts",
+    ".next-user-chat-home-no-skill-v5-01d-20261030/types/**/*.ts",
+    ".next-user-file-formats-20261109/types/**/*.ts",
+    ".next-user-home-cards-20261022/types/**/*.ts",
+    ".next-user-model-management-20261021/types/**/*.ts",
+    ".next-user-model-management-observable-20261026/types/**/*.ts",
+    ".next-user-model-management-refresh-20261026/types/**/*.ts",
+    ".next-user-model-management-ux-20261026/types/**/*.ts",
+    ".next-user-reasoning-vision-v3-01d-20261030/types/**/*.ts",
+    ".next-user-semantic-flexible-20261106/types/**/*.ts",
+    ".next-user-specialist-knowledge-20261106/types/**/*.ts",
+    ".next-user-studio-round2-20261021/types/**/*.ts",
+    ".next-user-studio-round2-final-20261022/types/**/*.ts",
+    ".next-user-studio-round2-retry-final-20261022/types/**/*.ts",
+    ".next-user-workflow-nodes-20261106/types/**/*.ts",
+    ".next-user-workflow-nodes-final-v1-01d-20261030/types/**/*.ts",
+    ".next-workflow-rebuild-stageF-20261027/types/**/*.ts",
+    ".next-zhangpu-batch2/types/**/*.ts",
+    ".next-zhangpu-password6/types/**/*.ts",
+    ".next-zhangpu-qa/types/**/*.ts",
+    ".next-zhangpu/types/**/*.ts",
+    ".next/types/**/*.ts",
+    "next-env.d.ts",
+    ".next-multiagent/types/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules"
+  ]
+}
