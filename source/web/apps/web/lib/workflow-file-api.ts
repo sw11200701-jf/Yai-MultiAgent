@@ -60,7 +60,12 @@ export const workflowFileClient:WorkflowFileClient={
    }}
   const report=diagnostics(wire.diagnostics,'import');
   const fieldLabels:Record<string,string>={file_ids:'文档',knowledge_base_ids:'知识库',version_ids:'固定知识版本'};
-  for(const part of parts.values())if(!part.choices.length)report.push({severity:'blocking',code:'NO_AUTHORIZED_BINDING',message:`${kindLabels[part.slot.kind]||'资源'}尚无可用的授权选择，暂时无法完成映射。`,field:part.slot.path});
+  for(const part of parts.values())if(!part.choices.length){
+   const message=part.slot.kind==='model'
+    ? '当前账号没有可选的兼容模型。请在「模型管理」添加模型或申请使用权限，然后刷新可选资源。'
+    : `${kindLabels[part.slot.kind]||'资源'}尚无可用的授权选择，暂时无法完成映射。`;
+   report.push({severity:'blocking',code:'NO_AUTHORIZED_BINDING',message,field:part.slot.path});
+  }
   const bindings=[...parts].map(([key,part])=>({key,kind:part.slot.kind,label:`${kindLabels[part.slot.kind]||'资源映射'}${part.field?' · '+(fieldLabels[part.field]||part.field):''} · ${part.slot.path}`,required:!part.field||!!part.slot.required_fields?.includes(part.field),multiple:!!part.field,choices:part.choices.map(item=>({id:item.id,label:item.label}))}));
   const workflow=wire.workflow;
   const result:WorkflowFilePreview={token:wire.preview_token,inputHash:wire.source_hash,formatLabel:formatLabels[wire.format]||'未识别格式',versionLabel:wire.source_version||'未知版本',name:workflow?.name||'导入的工作流',nodeCount:workflow?.nodes?.length||0,edgeCount:workflow?.edges?.length||0,nodes:(workflow?.nodes||[]).map((node,index)=>({id:`节点 ${index+1}`,label:node.ui?.label||node.title||`节点 ${index+1}`,typeLabel:nodeTypeLabels[node.type]||node.type})),diagnostics:report,bindings,canCreate:!!workflow&&!report.some(item=>item.severity==='blocking')&&(wire.can_confirm||wire.bindings.length>0)};

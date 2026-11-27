@@ -148,6 +148,10 @@ app.include_router(data_access_router,prefix="/api/v1")
 app.include_router(access_router,prefix="/api/v1")
 app.include_router(attachments_router,prefix="/api/v1")
 app.include_router(model_catalog_router,prefix="/api/v1")
+from app.plugins.skill_router import router as skill_router
+from app.plugins.harness_extensions import router as harness_extensions_router
+app.include_router(skill_router, prefix="/api/v1")
+app.include_router(harness_extensions_router, prefix="/api/v1")
 for name in ("plugins", "connections", "agents", "finance", "imports", "reporting", "knowledge", "database"):
     try:
         module = importlib.import_module(f"app.{name}.router")
@@ -255,3 +259,6 @@ app.include_router(resource_policy_router,prefix="/api/v1")
 
 from app.multiagent import router as multiagent_router
 app.include_router(multiagent_router,prefix="/api/v1")
+
+from app.plugins.soc_evidence import router as soc_evidence_router
+app.include_router(soc_evidence_router)

@@ -1,5 +1,6 @@
 """Workspace tool-origin policy, bounded by the deployment egress list."""
 import json
+import os
 from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -26,7 +27,8 @@ def _origins(values):
 
 
 def configured_tool_origins():
-    return sorted(_origins(settings.tool_allowed_origins))
+    optional = os.environ.get("YAI_MARKET_OPTIONAL_ORIGINS", "")
+    return sorted(_origins(settings.tool_allowed_origins) | _origins(optional.split(",") if optional else []))
 
 
 def _policy(session, tenant, workspace):
@@ -38,7 +40,7 @@ def _policy(session, tenant, workspace):
 def effective_tool_origins(session, tenant, workspace):
     ceiling = set(configured_tool_origins())
     current = _policy(session, tenant, workspace)
-    return sorted(ceiling & set(current["origins"])) if current is not None else sorted(ceiling)
+    return sorted(ceiling & set(current["origins"])) if current is not None else sorted(_origins(settings.tool_allowed_origins))
 
 
 def origins_for_context(session, context):

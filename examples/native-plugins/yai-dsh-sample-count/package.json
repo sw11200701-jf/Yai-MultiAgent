@@ -1,0 +1,8 @@
+{
+  "name": "yai-dsh-sample-count",
+  "version": "1.0.0",
+  "description": "统计样本编号总数、唯一编号数和重复项。",
+  "type": "module",
+  "files": ["cordis.patch.yml", "index.mjs"],
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
+}

@@ -1,0 +1,102 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "核对样本证据",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/example-tools/soc/evidence-check": {
+      "get": {
+        "summary": "核对样本证据",
+        "description": "对照两列样本编号，返回去重覆盖数量、缺失、范围外和重复编号。",
+        "operationId": "check_soc_evidence",
+        "parameters": [
+          {
+            "name": "expected",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "应核样本编号，以逗号分隔"
+          },
+          {
+            "name": "received",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "已登记证据对应的样本编号，以逗号分隔；空字符串表示尚未收到证据"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceCheck"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "EvidenceCheck": {
+        "properties": {
+          "sample_count": {
+            "type": "integer",
+            "title": "Sample Count"
+          },
+          "matched_count": {
+            "type": "integer",
+            "title": "Matched Count"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing"
+          },
+          "unexpected": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unexpected"
+          },
+          "repeated_samples": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Repeated Samples"
+          },
+          "repeated_evidence": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Repeated Evidence"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sample_count",
+          "matched_count",
+          "missing",
+          "unexpected",
+          "repeated_samples",
+          "repeated_evidence"
+        ],
+        "title": "EvidenceCheck"
+      }
+    }
+  }
+}

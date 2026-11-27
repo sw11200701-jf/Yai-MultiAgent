@@ -7,14 +7,14 @@ import { defineTool } from '@deepseek-ai/dsh-tools';
 export const name = 'zhangpu-business-tools';
 export const inject = ['tools', 'agents', 'subagents'];
 
-async function callBusiness(name, args, signal) {
+async function callBusiness(name, args, signal, role) {
   signal.throwIfAborted();
   const socket = createConnection({ host: '127.0.0.1', port: Number(process.env.ZHANGPU_TOOL_PORT) });
   const lines = createInterface({ input: socket, crlfDelay: Infinity });
   const abort = () => socket.destroy(new Error('调用已取消'));
   signal.addEventListener('abort', abort, { once: true });
   try {
-    socket.write(JSON.stringify({ token: process.env.ZHANGPU_TOOL_TOKEN, name, args }) + '\n');
+    socket.write(JSON.stringify({ token: process.env.ZHANGPU_TOOL_TOKEN, name, args, role }) + '\n');
     for await (const line of lines) {
       const response = JSON.parse(line);
       if (response.error) throw new Error(response.error);
@@ -90,6 +90,23 @@ export function apply(ctx) {
   };
   for (const tool of [
     {
+      name: 'list_extensions',
+      description: '发现当前可用的插件与 Skill。传 id 查看工具的输入结构及依赖。',
+      parameters: { query: text('按名称或用途查找。'), id: text('查看一个扩展的详情。'),
+        offset: { type: 'number', description: '继续读取时传 next_offset。' } },
+    },
+    {
+      name: 'load_skill',
+      description: '读取已启用 Skill 的操作说明或其参考文件。按需使用获准的工具完成任务。',
+      parameters: { id: text('扩展目录中的 Skill ID。', true), path: text('可选，参考文件名。'),
+        offset: { type: 'number', description: '继续读取时传 next_offset。' } },
+    },
+    {
+      name: 'call_plugin',
+      description: '按目录中的输入结构调用已启用的插件，返回服务实际结果。需要确认时等待用户处理。',
+      parameters: { id: text('扩展目录中的工具 ID。', true), arguments_json: text('业务参数 JSON 对象字符串。', true) },
+    },
+    {
       name: 'find_resources',
       description: '按当前用户权限查找已发布知识、表格和可调用的智能体。',
       parameters: {
@@ -130,6 +147,15 @@ export function apply(ctx) {
       ...tool,
       output: textOutput,
       async execute(args, { signal }) {
+        if (['list_extensions', 'load_skill', 'call_plugin'].includes(tool.name)) {
+          const meta = ctx.agents.requireInitiator().session.header;
+          const role = meta.origin === 'subagent' || meta.parentSession || meta.delegationDepth > 0 ? 'child' : 'main';
+          if (tool.name === 'call_plugin') {
+            if (args.arguments_json.length > 5500) throw new Error('插件参数过长');
+            return callBusiness(tool.name, { id: args.id, arguments: JSON.parse(args.arguments_json) }, signal, role);
+          }
+          return callBusiness(tool.name, args, signal, role);
+        }
         if (tool.name === 'query_table') {
           const { query_json, ...target } = args;
           if (query_json.length > 5500) throw new Error('查询参数过长');

@@ -12,9 +12,13 @@ $marker = Join-Path $root 'runtime\launcher.json'
 $launchId = [guid]::NewGuid().ToString('N')
 $arguments = @('-B','launcher.py','--mode',$Mode,'--launch-id',$launchId)
 if ($Verification) { $arguments += '--verification' }
-$process = Start-Process -FilePath $python -WorkingDirectory $root -ArgumentList $arguments -WindowStyle Hidden -PassThru
+$startupLog = Join-Path $root ('runtime\startup-' + $launchId + '.log')
+$process = Start-Process -FilePath $python -WorkingDirectory $root -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardError $startupLog
 for ($attempt = 0; $attempt -lt 150; $attempt++) {
-    if ($process.HasExited) { throw 'Upgrade startup exited. Check runtime/logs.' }
+    if ($process.HasExited) {
+        $reason = Get-Content -LiteralPath $startupLog -Tail 1
+        throw "MultiAgent startup exited. $reason ($startupLog)"
+    }
     if (Test-Path -LiteralPath $marker) {
         $started = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
         if ($started.launch_id -eq $launchId) {

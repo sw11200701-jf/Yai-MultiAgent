@@ -24,6 +24,23 @@ INSTALL_LIMIT = 5_000_000_000
 RUN_LIMIT = 8_000_000_000
 
 
+def installed_peer_link(path):
+    """Only the package manager's exact links to already counted Harness peers can be skipped."""
+    pieces = path.relative_to(ROOT).parts
+    in_data = pieces[:2] == ("data", "native-plugins")
+    in_rehearsal = (len(pieces) > 3 and pieces[0] == "runtime"
+                    and pieces[1].startswith("verification-") and pieces[2] == "native-plugins")
+    if not (in_data or in_rehearsal):
+        return False
+    peer = Path(path.name)
+    container = path.parent
+    if container.name.startswith("@"):
+        peer = Path(container.name) / peer
+        container = container.parent
+    target = HARNESS / "node_modules" / peer
+    return container.name == "node_modules" and path.resolve() == target and target.is_dir()
+
+
 def size(folder=ROOT):
     total = 0
     pending = [folder]
@@ -36,6 +53,8 @@ def size(folder=ROOT):
                     except FileNotFoundError:
                         continue
                     if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                        if installed_peer_link(Path(entry.path)):
+                            continue
                         raise OSError("Project contains a reparse point")
                     if stat.S_ISDIR(info.st_mode):
                         pending.append(entry.path)
@@ -79,11 +98,13 @@ def configured_environment(mode, data_dir, scratch):
             "PROGRAMFILES(X86)", "SYSTEMDRIVE", "PROCESSOR_ARCHITECTURE")
     env = {name: os.environ[name] for name in keep if name in os.environ}
     env.update({
+        "PATH": str(NODE.parent) + os.pathsep + env.get("PATH", ""),
         "FINANCE_DATA_DIR": str(data_dir), "DATABASE_URL": "",
         "FINANCE_DEVELOPMENT_HTTP": "true", "FINANCE_ALLOWED_WEB_ORIGINS": "http://127.0.0.1:3262",
         "FINANCE_APPLICATION_API_ENABLED": "true",
         "ZHANGPU_LAUNCH_INSTANCE": "zhangpu-multiagent",
-        "TOOL_ALLOWED_ORIGINS": "http://127.0.0.1:8262",
+        "TOOL_ALLOWED_ORIGINS": os.environ.get("YAI_TOOL_ALLOWED_ORIGINS", "http://127.0.0.1:8262"),
+        "YAI_MARKET_OPTIONAL_ORIGINS": "" if "YAI_TOOL_ALLOWED_ORIGINS" in os.environ else "https://learn.microsoft.com",
         "API_BASE_URL": "http://127.0.0.1:8262", "NEXT_DIST_DIR": ".next-multiagent",
         "NEXT_TELEMETRY_DISABLED": "1", "NODE_ENV": "production",
         "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1",

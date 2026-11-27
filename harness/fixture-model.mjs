@@ -1,7 +1,9 @@
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
+import { nativeToolInstruction } from './native-profile.mjs';
 
-const tools = new Set(['delegate_review', 'find_resources', 'search_knowledge', 'inspect_table', 'query_table', 'run_agent']);
+const tools = new Set(['delegate_review', 'find_resources', 'search_knowledge', 'inspect_table', 'query_table', 'run_agent',
+  'list_extensions', 'load_skill', 'call_plugin']);
 
 function contentOf(message) {
   return Array.isArray(message.content) ? message.content : [{ type: 'text', text: message.content }];
@@ -19,8 +21,79 @@ function reply(input) {
   const value = (name) => JSON.parse(textOf(outputs.get(name)));
   const ask = (name, args) => ({ type: 'tool_use', id: 'toolu_' + randomUUID().replaceAll('-', ''), name, input: args });
   const say = (text) => ({ type: 'text', text });
-  if ([...outputs.values()].some(output => output.is_error)) return say('当前权限范围内无法完成该工具调用。');
-  const scopeProbe = process.env.ZHANGPU_VERIFY_FIXTURE === '1' && userText.match(/FIXTURE_SCOPE (\{[^\r\n]+\})/);
+  const failure = [...outputs].find(([, output]) => output.is_error);
+  if (failure) {
+    const [tool, error] = failure;
+    const detail = textOf(error).replace(/^Error: /, '').slice(0, 300);
+    if (process.env.ZHANGPU_VERIFY_FIXTURE === '1' && process.env.ZHANGPU_HARNESS_DEBUG === '1') {
+      console.error(tool, detail);
+    }
+    if (['list_extensions', 'load_skill', 'call_plugin'].includes(tool)) {
+      return say('无法完成扩展调用。' + detail);
+    }
+    return say('当前权限范围内无法完成该工具调用。');
+  }
+  const prompt = input.messages.filter(m => m.role === 'user').flatMap(contentOf)
+    .find(part => part.type === 'text' && part.text.startsWith('本次问题：'))?.text || '';
+  const current = prompt.slice('本次问题：'.length).split('\n前文问题，仅用于理解本次请求：')[0].trim();
+  const native = /^调用原生插件[ \t]+([\w.-]{1,128})(?:\r?\n([\s\S]+))?$/.exec(current);
+  if (native) {
+    const [, name, parameters] = native;
+    if (tools.has(name) || !input.tools.some(tool => tool.name === name)) return say('本次对话中没有该原生工具。');
+    if (outputs.has(name)) return say(textOf(outputs.get(name)));
+    let args;
+    try { args = JSON.parse(parameters || '{}'); } catch { return say('请在工具名称下一行填写 JSON 对象。'); }
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return say('工具参数须为 JSON 对象。');
+    return ask(name, args);
+  }
+  const listRequested = current === '查看可用扩展';
+  const selection = /^(读取技能|调用插件)[ \t]+([^\r\n]+)(?:\r?\n([\s\S]+))?$/.exec(current);
+  if (listRequested || selection) {
+    const query = selection?.[2].trim() ?? '';
+    const pages = blocks.filter(block => block.type === 'tool_result' && calls.get(block.tool_use_id) === 'list_extensions')
+      .map(block => JSON.parse(textOf(block)));
+    if (pages.length < 8 && (!pages.length || pages.at(-1).next_offset != null)) {
+      return ask('list_extensions', { query, offset: pages.at(-1)?.next_offset ?? 0 });
+    }
+    const items = pages.flatMap(page => page.items);
+    if (listRequested) {
+      const listing = items.map(item => item.name + '（' + item.kind + '）').join('\n') || '暂无可用扩展。';
+      return say(listing + (pages.at(-1).next_offset != null ? '\n列表较长，本次仅显示部分结果。' : ''));
+    }
+    if (pages.at(-1).next_offset != null) return say('匹配项过多，请核对扩展名称。');
+    const skill = selection[1] === '读取技能';
+    const candidates = items.filter(item => item.name === query && (skill ? item.kind === 'skill' : item.kind !== 'skill'));
+    if (candidates.length !== 1) return say(candidates.length ? '有多个同名扩展，请核对启用列表。' : '未找到已启用的同名扩展。');
+    if (skill) {
+      if (selection[3]) return say('请在“读取技能”后填写技能名称。');
+      return outputs.has('load_skill') ? say(value('load_skill').text) : ask('load_skill', { id: candidates[0].id });
+    }
+    if (outputs.has('call_plugin')) return say(JSON.stringify(value('call_plugin').data));
+    let args;
+    try { args = JSON.parse(selection[3] || '{}'); } catch { return say('请在插件名称下一行填写 JSON 参数对象。'); }
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return say('插件参数须为 JSON 对象。');
+    return ask('call_plugin', { id: candidates[0].id, arguments_json: JSON.stringify(args) });
+  }
+  if (process.env.ZHANGPU_VERIFY_FIXTURE === '1' && userText.includes('FIXTURE_EXTENSION_RECEIPT')) {
+    if (!outputs.has('list_extensions')) return ask('list_extensions', {});
+    const items = value('list_extensions').items;
+    const skill = items.find(item => item.kind === 'skill' && item.name.includes('receipt'));
+    const lookup = items.find(item => item.kind === 'http' && item.name.includes('lookup'));
+    if (!skill || !lookup) return say('Fixture extensions unavailable.');
+    if (!outputs.has('load_skill')) return ask('load_skill', { id: skill.id });
+    const reference = value('load_skill').text.match(/RECEIPT-([a-f0-9]{16})/)?.[1];
+    if (!reference) throw new Error('missing receipt guidance');
+    if (!outputs.has('call_plugin')) return ask('call_plugin', {
+      id: lookup.id, arguments_json: JSON.stringify({ reference }),
+    });
+    return say('Receipt service returned ' + JSON.stringify(value('call_plugin').data));
+  }
+  const childProbe = process.env.ZHANGPU_VERIFY_FIXTURE === '1' && userText.match(/FIXTURE_CHILD_SCOPE (\{[^\r\n]+\})/);
+  if (childProbe && !userText.includes('CHILD_REVIEW')) {
+    return outputs.has('delegate_review') ? say(textOf(outputs.get('delegate_review')))
+      : ask('delegate_review', { task: childProbe[0] });
+  }
+  const scopeProbe = childProbe || (process.env.ZHANGPU_VERIFY_FIXTURE === '1' && userText.match(/FIXTURE_SCOPE (\{[^\r\n]+\})/));
   if (scopeProbe) {
     const { name, args } = JSON.parse(scopeProbe[1]);
     if (!tools.has(name) || name === 'delegate_review') throw new Error('unknown scope probe');
@@ -139,9 +212,11 @@ createServer(async (request, response) => {
         finish_reason: 'stop' }], usage: { prompt_tokens: 120, completion_tokens: 80, total_tokens: 200 } }));
       return;
     }
+    const nativeProfile = contentOf({ content: input.system }).some(block =>
+      block.type === 'text' && block.text?.includes(nativeToolInstruction));
     if (!input.stream || input.model !== 'zhangpu-fixture' || 'dsh_session_log' in input ||
         Object.keys(input).some(key => /inventory|telemetry/.test(key)) ||
-        !input.tools?.length || input.tools.some(tool => !tools.has(tool.name))) {
+        !input.tools?.length || (!nativeProfile && input.tools.some(tool => !tools.has(tool.name)))) {
       throw new Error('fixture request violates profile policy');
     }
     const block = reply(input);
@@ -174,5 +249,5 @@ createServer(async (request, response) => {
     if (!response.headersSent) response.writeHead(400, { 'Content-Type': 'application/json' });
     response.end('{"type":"error","error":{"type":"invalid_request_error","message":"fixture rejected request"}}');
   }
-}).listen(8263, '127.0.0.1');
+}).listen(Number(process.env.ZHANGPU_FIXTURE_PORT || 8263), '127.0.0.1');
 

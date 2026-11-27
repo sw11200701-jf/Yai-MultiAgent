@@ -1,5 +1,6 @@
 """The only Harness data capability is scoped to one authorized request."""
 import asyncio
+from contextlib import ExitStack
 import hashlib
 import hmac
 import json
@@ -19,9 +20,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth import identity
 from app.db import SessionLocal, get_session
+from app.db import save_resource
+from app.plugins.harness_extensions import rows as personal_rows
+from app.plugins.native_install import pinned_patches
+from app.model_catalog.service import resolve_runtime_model, usable_catalog
 from app.errors import AppError
 from app.harness_access import TurnBinding, scope_changed
 from app.multiagent_tools import ARGUMENTS, agent_result, authorized_agents, execute_tool, read_agent_run
+from app.plugins.harness_extension_turn import ExtensionTurn, MODELS as EXTENSIONS, router as confirmations
 from app.rbac import RUN_PERMISSIONS, audit, require_any_permission
 
 ROOT = Path(__file__).resolve().parents[5]
@@ -31,6 +37,7 @@ PORT = 8263
 ACTIVE = asyncio.Semaphore(2)
 MAX_CALLS = 12
 router = APIRouter()
+router.include_router(confirmations)
 
 
 class Task(BaseModel):
@@ -39,7 +46,54 @@ class Task(BaseModel):
     recent_questions: list[Annotated[str, Field(min_length=1, max_length=1000)]] = Field(default_factory=list, max_length=3)
 
 
-def configuration():
+class HarnessSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model_id: str | None = Field(max_length=160)
+
+
+def selected_model(context, session):
+    preferences = personal_rows("harness_model_selection", context, session, context.actor_id)
+    return preferences[0].get("model_id") if preferences else None
+
+
+def compatible(config):
+    return (config.base_url.rstrip("/") in {"https://api.deepseek.com", "https://api.deepseek.com/v1"}
+            and config.capabilities.get("tools") and bool(config.secret_ref))
+
+
+@router.get("/multiagent/model")
+def model_choices(request: Request, session=Depends(get_session)):
+    context = identity(request)
+    TurnBinding.bind(context, session)
+    options = []
+    for item in usable_catalog(session, context)["items"]:
+        if compatible(resolve_runtime_model(item["id"], context=context, session=session)):
+            options.append({"id": item["id"], "name": item["name"], "platform": item["provider_name"]})
+    return {"model_id": selected_model(context, session), "options": options}
+
+
+@router.put("/multiagent/model")
+def choose_model(body: HarnessSelection, request: Request, session=Depends(get_session)):
+    context = identity(request)
+    TurnBinding.bind(context, session)
+    if body.model_id is not None and not compatible(resolve_runtime_model(body.model_id, context=context, session=session)):
+        raise AppError("MODEL_NOT_AVAILABLE", "请选择已授权、支持工具调用的 DeepSeek 官方模型", 422)
+    save_resource(session, "harness_model_selection", context.actor_id, {"model_id": body.model_id}, context)
+    audit(session, context, "harness.model.selected", "harness_model_selection", context.actor_id, {"model_id": body.model_id})
+    return {"model_id": body.model_id}
+
+
+def configuration(context, session):
+    selection = selected_model(context, session)
+    if selection:
+        config = resolve_runtime_model(selection, context=context, session=session)
+        if not compatible(config):
+            raise AppError("MODEL_NOT_AVAILABLE", "当前主智能体模型不可用，请重新选择", 409)
+        from app.secrets import read_secret
+        key = read_secret(config.secret_ref)
+        if not key:
+            raise AppError("MODEL_CREDENTIAL_MISSING", "请在模型管理中更新平台密钥", 409)
+        return "deepseek", config.model, key, "https://api.deepseek.com"
     if os.environ.get("ZHANGPU_HARNESS_MODE") == "fixture":
         return "fixture", "zhangpu-fixture", "local-fixture-only", f"http://127.0.0.1:{PORT}"
     if os.environ.get("ZHANGPU_HARNESS_MODE") == "deepseek":
@@ -74,8 +128,10 @@ async def execute(task, context, model_config, run_id, binding):
         agent_calls = set()
         evidence = []
         delegated_runs = set()
+        extensions = ExtensionTurn(binding, run_id)
 
         async def verify_evidence(session, caller):
+            extensions.verify(session, caller)
             try:
                 for name, args, digest in evidence:
                     current, _ = await execute_tool(name, args, caller, session)
@@ -98,7 +154,7 @@ async def execute(task, context, model_config, run_id, binding):
                         return
                     name = packet.get("name")
                     args = packet.get("args")
-                    if calls >= MAX_CALLS or not isinstance(name, str) or name not in ARGUMENTS or not isinstance(args, dict):
+                    if calls >= MAX_CALLS or not isinstance(name, str) or (name not in ARGUMENTS and name not in EXTENSIONS) or not isinstance(args, dict):
                         writer.write(frame({"error": "工具调用未获授权或次数已达上限"}))
                     else:
                         calls += 1
@@ -111,7 +167,12 @@ async def execute(task, context, model_config, run_id, binding):
                                     if not isinstance(agent_id, str) or agent_id in agent_calls or len(agent_calls) >= 2:
                                         raise AppError("RUN_LIMIT", "本轮智能体调用已达上限", 429)
                                     agent_calls.add(agent_id)
-                                value, refs = await execute_tool(name, args, caller, session, binding=binding)
+                                if name in EXTENSIONS:
+                                    session.close()
+                                    value, refs = await extensions.use(name, args, packet.get("role") != "main", verify_evidence)
+                                    caller = binding.resolve(session)
+                                else:
+                                    value, refs = await execute_tool(name, args, caller, session, binding=binding)
                                 if len(frame(value)) > 24000:
                                     raise AppError("RESULT_TOO_LARGE", "工具结果过大，请缩小查询范围", 422)
                                 audit(session, caller, "harness.tool", "harness_task", run_id, {
@@ -123,12 +184,15 @@ async def execute(task, context, model_config, run_id, binding):
                                 value = await agent_result(value, binding)
                             with SessionLocal() as session:
                                 binding.resolve(session)
-                            if name != "run_agent":
+                            if name != "run_agent" and name not in EXTENSIONS:
                                 evidence.append((name, args, hashlib.sha256(frame(value)).digest()))
                             sources.update((ref["ref"], ref) for ref in refs)
                         except AppError as exc:
                             record(context, run_id, "harness.tool_denied", {"tool": name, "code": exc.code})
-                            message = exc.message if exc.code in {"RESULT_TOO_LARGE", "HARNESS_SOURCE_UNGOVERNED"} else "资料未授权、不可用或参数有误"
+                            visible_codes = {"RESULT_TOO_LARGE", "HARNESS_SOURCE_UNGOVERNED", "APPROVAL_DECLINED",
+                                             "ALREADY_ISSUED", "EXTENSION_UNAVAILABLE", "TOOL_TIMEOUT", "TOOL_ERROR",
+                                             "OUTCOME_UNKNOWN"}
+                            message = exc.message if exc.code in visible_codes else "资料未授权、不可用或参数有误"
                             writer.write(frame({"error": message}))
                         else:
                             writer.write(frame({"value": value}))
@@ -144,12 +208,12 @@ async def execute(task, context, model_config, run_id, binding):
         next_heartbeat = time.monotonic() + 5
         process = None
         server = None
-        work = ROOT / "runtime" / "harness-tasks"
-        work.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(prefix="turn-", dir=work) as temporary:
+        # The launcher gives each instance its own TEMP, including isolated test instances.
+        with TemporaryDirectory(prefix="yai-turn-") as temporary, ExitStack() as leases:
             try:
                 with SessionLocal() as session:
-                    binding.resolve(session)
+                    caller = binding.resolve(session)
+                    native_patches = leases.enter_context(pinned_patches(caller, session))
                 server = await asyncio.start_server(use_tool, "127.0.0.1", 0, limit=8192)
                 env = {
                     name: os.environ[name] for name in ("SystemRoot", "WINDIR", "PATH", "PATHEXT", "COMSPEC")
@@ -162,7 +226,8 @@ async def execute(task, context, model_config, run_id, binding):
                     "ZHANGPU_TOOL_PORT": str(server.sockets[0].getsockname()[1]), "ZHANGPU_TOOL_TOKEN": capability,
                     "OTEL_SDK_DISABLED": "true",
                 })
-                async with asyncio.timeout(100):
+                # Allow the SDK's 60s cold initialization, the existing 80s turn and shutdown.
+                async with asyncio.timeout(160):
                     process = await asyncio.create_subprocess_exec(
                         str(NODE), str(BRIDGE / "run.mjs"), cwd=temporary, env=env,
                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -170,10 +235,15 @@ async def execute(task, context, model_config, run_id, binding):
                     )
                     process.stdin.write(frame({
                         "message": task.message, "recent_questions": task.recent_questions,
+                        "nativePatches": [str(path) for path in native_patches],
                     }))
                     await process.stdin.drain()
                     process.stdin.close()
                     while True:
+                        while not extensions.notifications.empty():
+                            with SessionLocal() as session:
+                                binding.resolve(session)
+                            yield frame(extensions.notifications.get_nowait())
                         try:
                             line = await asyncio.wait_for(process.stdout.readline(), 0.5)
                         except TimeoutError:
@@ -190,13 +260,18 @@ async def execute(task, context, model_config, run_id, binding):
                         with SessionLocal() as session:
                             binding.resolve(session)
                         if kind == "tool":
-                            yield frame({"event": kind, "tool": event["tool"]})
+                            tool = event["tool"]
+                            if native_patches and tool not in ARGUMENTS and tool not in EXTENSIONS and tool != "delegate_review":
+                                record(context, run_id, "harness.native_tool_requested", {"tool": tool})
+                            yield frame({"event": kind, "tool": tool})
                         elif kind in ("child_start", "child_done"):
                             child = event["child_id"]
                             if kind == "child_done":
                                 children_completed.add(child)
                             yield frame({"event": kind, "child_id": child, "role": event["role"]})
                         elif kind == "answer":
+                            while not extensions.notifications.empty():
+                                yield frame(extensions.notifications.get_nowait())
                             answer = str(event["text"]).strip()
                             if not answer:
                                 raise ValueError("incomplete workflow")
@@ -247,6 +322,8 @@ async def execute(task, context, model_config, run_id, binding):
 @router.get("/multiagent/status")
 def status(request: Request, session=Depends(get_session)):
     binding = TurnBinding.bind(identity(request), session)
+    if selected_model(identity(request), session):
+        return {"mode": "catalog", "scope_epoch": binding.digest, "available": NODE.is_file()}
     mode = os.environ.get("ZHANGPU_HARNESS_MODE", "unconfigured")
     return {"mode": mode, "scope_epoch": binding.digest, "available": NODE.is_file() and (
         mode == "fixture" or (mode == "deepseek" and bool(os.environ.get("ZHANGPU_HARNESS_DEEPSEEK_KEY")))
@@ -263,7 +340,7 @@ def agents(request: Request, session=Depends(get_session)):
 @router.post("/multiagent/tasks")
 def start(task: Task, request: Request, session=Depends(get_session)):
     context = identity(request)
-    config = configuration()
+    config = configuration(context, session)
     if not NODE.is_file():
         raise AppError("HARNESS_UNAVAILABLE", "DeepSeek Harness 运行时尚未安装", 503)
     binding = TurnBinding.bind(context, session)

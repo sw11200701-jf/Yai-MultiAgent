@@ -623,7 +623,9 @@ function Studio({ fileClient=workflowFileClient,onWorkflowImported,createOnOpen=
         {'detail' in nextStep&&<span>{nextStep.detail}</span>}
       </div>}
       {workflow.ui?.dify_migration && <details className={styles.warning}>
-        <summary>Dify 迁移草稿 · {workflow.nodes.filter(item => item.ui?.dify_placeholder).length} 个节点待适配</summary>
+        <summary>Dify 迁移草稿 · {workflow.nodes.some(item => item.ui?.dify_placeholder)
+          ? `${workflow.nodes.filter(item => item.ui?.dify_placeholder).length} 个节点类型待适配`
+          : '节点类型已识别，待检查配置'}</summary>
         {nextStep.action!=='migration'&&<button disabled={dirty || readOnly || !!busy || Boolean(pendingAdapter)} onClick={() => void finishMigration()}>完成迁移检查</button>}
         <details><summary>查看原始应用设置和兼容提示</summary><pre>{JSON.stringify({
           diagnostics: workflow.ui.dify_migration.diagnostics,

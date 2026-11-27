@@ -198,3 +198,37 @@
 .nodeInputTable[data-stacked=true] td[data-label="值"] {grid-column:1/-1}
 .nextStep {display:flex;flex:none;align-items:baseline;flex-wrap:wrap;gap:4px 12px;padding:7px 12px;border-bottom:1px solid var(--studio-line);background:#f5f8fe;color:#2f4b73;font-size:12px}
 .nextStep span {color:var(--text-muted);overflow-wrap:anywhere}
+
+/* On narrow canvases the panel launchers share a row above the graph. */
+.resizableWorkspace[data-compact=true] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 4px;
+}
+.resizableWorkspace[data-compact=true] > .splitter {display:none}
+.resizableWorkspace[data-compact=true] > .canvasColumn {grid-area:2 / 1 / 3 / -1}
+.resizableWorkspace[data-compact=true] > [data-side=library][data-collapsed=true] {grid-area:1 / 1}
+.resizableWorkspace[data-compact=true] > [data-side=inspector][data-collapsed=true] {grid-area:1 / 2}
+.resizableWorkspace[data-compact=true] .sidePanel[data-collapsed=true] .panelToggle {
+  writing-mode: horizontal-tb;
+  padding: 6px 12px;
+  letter-spacing: normal;
+  text-align: center;
+}
+/* Reserve one scrollable row so every command remains reachable without covering nodes. */
+.resizableWorkspace[data-compact=true] .canvasTools {
+  position: static;
+  order: 1;
+  align-self: stretch;
+  flex: none;
+  flex-wrap: nowrap;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 3px;
+  border-radius: 9px;
+  box-shadow: none;
+}
+.resizableWorkspace[data-compact=true] .canvasTools button {flex:none;white-space:nowrap}
+.resizableWorkspace[data-compact=true] .canvas :global(.react-flow__minimap) {bottom:8px}

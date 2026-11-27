@@ -3,7 +3,7 @@ import type { NextConfig } from 'next';
 const config: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR || '.next',
   poweredByHeader: false,
-  experimental: { middlewareClientMaxBodySize: '44mb' },
+  experimental: { middlewareClientMaxBodySize: '44mb', proxyTimeout: 120000 },
   async headers() {
     return [{
       source: '/:path*',

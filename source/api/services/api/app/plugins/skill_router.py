@@ -43,6 +43,11 @@ async def create(request: Request, filename: str = Query(max_length=150),
     return service.create_skill(draft=parsed['draft'], upload_sha256=parsed['upload_sha256'], context=context, session=session)
 
 
+@router.post('', status_code=201)
+def create_draft(body: SkillDraft, context=Depends(get_context), session=Depends(get_session, scope='function')):
+    return service.create_skill(draft=body.model_dump(mode='json'), context=context, session=session)
+
+
 @router.get('')
 def listing(context=Depends(get_context), session=Depends(get_session, scope='function')):
     return service.list_skills(context=context, session=session)

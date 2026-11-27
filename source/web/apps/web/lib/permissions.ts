@@ -2,7 +2,7 @@ import type { Json } from './api';
 
 export const pagePermissions: Record<string,string> = {
   workbench:'page.workbench', 'finance-sample':'page.workbench', agents:'page.ai',
-  data:'page.knowledge', knowledge:'page.knowledge', databases:'page.database', plugins:'page.plugins', models:'page.models', runs:'page.runs', accounts:'page.accounts', roles:'page.roles',
+  data:'page.knowledge', knowledge:'page.knowledge', databases:'page.database', plugins:'page.plugins', extensions:'page.plugins', models:'page.models', runs:'page.runs', accounts:'page.accounts', roles:'page.roles',
   approvals:'runs.approve', applications:'page.applications',
 };
 export function hasPermission(user: Json, permission: string) {

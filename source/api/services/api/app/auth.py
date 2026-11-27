@@ -151,7 +151,11 @@ def bind_request(request,session):
     if user is not None:
         request.state.business_context=context_for(user,auth_session,session)
         request.state.auth_last_seen=auth_session.last_seen_at
-    if path not in PUBLIC and user is None:raise AppError("AUTH_REQUIRED","Authentication required",401)
+    # The local sample plugin accepts two supplied lists and has no workspace data.
+    local_sample = (path == "/example-tools/soc/evidence-check" and request.method == "GET"
+                    and settings.development_http and request.client is not None
+                    and request.client.host in {"127.0.0.1", "::1"})
+    if path not in PUBLIC and user is None and not local_sample:raise AppError("AUTH_REQUIRED","Authentication required",401)
     if request.method in {"POST","PUT","PATCH","DELETE"}:
         if path in ("/api/v1/auth/setup","/api/v1/auth/login") and token is None:
             _,_,token=resolve_session(request,session,preauth=True)

@@ -1,0 +1,3 @@
+- insert:
+    - id: yai-dsh-sample-count
+      name: ./index.mjs
