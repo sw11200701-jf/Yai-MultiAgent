@@ -37,3 +37,28 @@ with TemporaryDirectory() as tmp:
         finally:
             installed.rmdir()
 print("PASS exact host peer counted once, mismatched junction rejected")
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    private = root / "data"
+    scratch = root / "runtime/scratch"
+    deps = root / "runtime/venv"
+    for directory in (private, scratch, deps):
+        directory.mkdir(parents=True)
+    (deps / "dependency").write_bytes(b"1234")
+    original = launcher.os.scandir
+
+    def protected_scandir(path):
+        if Path(path) in (private, scratch):
+            raise PermissionError("private fixture")
+        return original(path)
+
+    with patch.object(launcher.os, "scandir", protected_scandir):
+        assert launcher.size(root, install_only=True) == 4
+        try:
+            launcher.size(root)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("Runtime disk accounting silently ignored protected data")
+print("PASS install measurements exclude private state and still count dependencies")

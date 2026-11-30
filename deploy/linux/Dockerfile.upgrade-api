@@ -1,0 +1,8 @@
+FROM yai-multiagent-api:20261127
+WORKDIR /opt/yai
+COPY source/api/services/api/requirements.lock.txt /tmp/upgrade-requirements.txt
+COPY harness/package-lock.json /tmp/upgrade-harness-lock.json
+RUN cmp /tmp/upgrade-requirements.txt /tmp/api.txt && cmp /tmp/upgrade-harness-lock.json /opt/yai/harness/package-lock.json
+COPY source/api/ source/api/
+COPY harness/ harness/
+RUN python -c "from app.platform_publications import check_publication_access; from app.harness_runtime import runtime_ready; assert runtime_ready()"

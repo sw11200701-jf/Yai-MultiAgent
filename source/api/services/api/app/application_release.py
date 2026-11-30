@@ -30,7 +30,7 @@ def _schema(value,label):
     return deepcopy(value)
 
 
-def prepare_release(session,context,source,runtime_policy,permission='applications.publish'):
+def prepare_release(session,context,source,runtime_policy,permission='applications.publish',*,automatic_fields=()):
     from app.asset_publication import state as workspace_publication
     from app.auth import validate_context
     from app.rbac import require_permission
@@ -221,6 +221,15 @@ def prepare_release(session,context,source,runtime_policy,permission='applicatio
             if kind in {'iteration','loop'}:total+=config['max_iterations']*token_ceiling(config['body'],scope+'/'+node['id']+'/'+kind)
         return total
     ceiling=token_ceiling(payload['workflow_snapshot'])
+    runtime_policy = dict(runtime_policy)
+    if 'token_reservation' in automatic_fields:
+        if ceiling > 1_000_000:
+            raise AppError('APP_TOKEN_RESERVATION_REQUIRED',
+                           f'此版本需要预留 {ceiling} 个令牌，超过每次调用上限 1000000。请降低节点上下文预算或循环次数后再发布。',422)
+        runtime_policy['token_reservation'] = max(1, ceiling)
+    if 'timeout_seconds' in automatic_fields:
+        source_timeout = payload['workflow_snapshot']['limits'].get('timeout_seconds', 120)
+        runtime_policy['timeout_seconds'] = max(1, min(source_timeout, 600))
     if ceiling>runtime_policy['token_reservation']:raise AppError('APP_TOKEN_RESERVATION_REQUIRED',f'此固定发布最多需要预留{ceiling}个令牌，请提高每次调用令牌预留或降低来源执行预算',422,{'required_token_reservation':ceiling})
     payload['workflow_snapshot']['limits']['timeout_seconds']=min(payload['workflow_snapshot']['limits'].get('timeout_seconds',120),runtime_policy['timeout_seconds'])
     from app.application_schema import output_schema as infer_output_schema

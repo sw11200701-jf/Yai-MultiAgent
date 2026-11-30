@@ -26,6 +26,35 @@
 .modelHeading { margin: 24px 0 14px; padding-top: 20px; border-top: 1px solid #e4eaf0; }
 .modelHeading h3 { font-size: 15px; }
 .managementModal :global(.ant-modal-content) { border: 1px solid rgba(255,255,255,.95); border-radius: 22px; background: rgba(249,252,255,.96); box-shadow: 0 24px 80px rgba(33,57,85,.18); }
+.editorModal :global(.ant-modal-content) {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 32px);
+}
+.editorModal :global(.ant-modal-header),
+.editorModal :global(.ant-modal-footer) { flex: none; }
+.editorModal :global(.ant-modal-body) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: none;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+.editorNotice {
+  flex: none;
+  max-height: 26dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  margin-bottom: 10px;
+}
+.editorFields {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 2px 4px;
+}
 .managementContent { min-width: 0; padding: 8px 2px; }
 .modelEmpty { padding: 26px 12px; line-height: 1.8; }
 .modelEmpty h3 { margin: 0 0 8px; font-size: 16px; color: #344f6c; }

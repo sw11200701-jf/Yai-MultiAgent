@@ -1,0 +1,32 @@
+ARG PYTHON_BASE=python:3.12-slim
+ARG DEPENDENCIES=locked
+FROM node:22-bookworm-slim AS harness
+WORKDIR /opt/yai/harness
+RUN npm install --prefix /tmp/node24 --ignore-scripts --no-audit --no-fund node-linux-x64@24.22.2 && cp /tmp/node24/node_modules/node-linux-x64/bin/node /usr/local/bin/node && node -v
+COPY harness/package.json harness/package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund && node --input-type=module -e "import '@deepseek-ai/dsh-sdk-client'"
+COPY harness/ ./
+
+FROM ${PYTHON_BASE} AS locked
+COPY source/api/services/api/requirements.lock.txt /tmp/api.txt
+RUN python -m venv /opt/venv && /opt/venv/bin/pip install --only-binary=:all: --no-cache-dir -r /tmp/api.txt && /opt/venv/bin/pip check
+# A previous Yai dependency environment can be used as a local build cache.
+FROM ${DEPENDENCIES} AS dependencies
+
+FROM ${PYTHON_BASE}
+WORKDIR /opt/yai
+ENV PATH=/opt/venv/bin:/usr/local/bin:/usr/bin:/bin PYTHONPATH=/opt/yai/source/api/services/api PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 YAI_HARNESS_ROOT=/opt/yai
+COPY --from=dependencies /opt/venv /opt/venv
+COPY source/api/services/api/requirements.lock.txt /tmp/api.txt
+RUN pip install --only-binary=:all: --no-cache-dir -r /tmp/api.txt && pip check
+COPY --from=harness /usr/local/bin/node /usr/local/bin/node
+COPY --from=harness /usr/local/lib/node_modules/npm /opt/yai/runtime/npm
+COPY --from=harness /opt/yai/harness /opt/yai/harness
+COPY source/api/ source/api/
+COPY examples/ examples/
+COPY deploy/linux/bootstrap_admin.py /opt/yai/bootstrap_admin.py
+RUN install -d -o 10001 -g 10001 -m 0700 /data && node --version && python -c "from app.harness_runtime import runtime_ready; assert runtime_ready()"
+ENV HOME=/tmp FINANCE_DATA_DIR=/data FINANCE_APPLICATION_API_ENABLED=true FINANCE_DEVELOPMENT_HTTP=false OTEL_SDK_DISABLED=true LANGSMITH_TRACING=false
+USER 10001:10001
+EXPOSE 8000
+CMD ["python","-m","uvicorn","app.main:app","--host","0.0.0.0","--port","8000","--proxy-headers","--no-access-log"]

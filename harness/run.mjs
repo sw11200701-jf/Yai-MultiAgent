@@ -60,7 +60,9 @@ const harness = new DeepSeekHarness({
   processCwd: cwd,
   cwd,
   patches: [...nativePatches, patch],
-  env: process.env,
+  // Linux deployments mount the turn's temp directory noexec. Load the installed
+  // native modules directly from the read-only application image.
+  env: process.platform === 'linux' ? { ...process.env, NARB_DISABLE_NATIVE_CACHE: '1' } : process.env,
   provider: 'deepseek-official',
   model: process.env.ZHANGPU_MODEL,
   maxTokens: 2048,

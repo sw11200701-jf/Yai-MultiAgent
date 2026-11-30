@@ -1,12 +1,13 @@
 """Run the isolated release with fixed loopback addresses and bounded logs."""
 import argparse
 import json
-import msvcrt
 import os
 from pathlib import Path
+import shutil
 import socket
 import stat
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 import time
@@ -17,8 +18,8 @@ RUNTIME = ROOT / "runtime"
 WEB = ROOT / "source/web/apps/web"
 API = ROOT / "source/api/services/api"
 HARNESS = ROOT / "harness"
-NODE = HARNESS / "node_modules/node-win-x64/bin/node.exe"
-PYTHON = RUNTIME / "venv/Scripts/python.exe"
+NODE = HARNESS / "node_modules/node-win-x64/bin/node.exe" if os.name == "nt" else Path(shutil.which("node") or "/usr/bin/node")
+PYTHON = RUNTIME / "venv/Scripts/python.exe" if os.name == "nt" else Path(sys.executable)
 LOG_SIZE = 2_000_000
 INSTALL_LIMIT = 5_000_000_000
 RUN_LIMIT = 8_000_000_000
@@ -41,18 +42,29 @@ def installed_peer_link(path):
     return container.name == "node_modules" and path.resolve() == target and target.is_dir()
 
 
-def size(folder=ROOT):
+def size(folder=ROOT, *, install_only=False):
     total = 0
     pending = [folder]
+    # Install/build budgets measure shipped code and installed dependencies.
+    # User databases, protected key stores, test runs and previous ZIPs are
+    # outside the installation footprint. Runtime accounting stays separate.
+    root = Path(folder)
+    installed_runtime = {"venv", "npm", "npm-cache"}
     while pending:
+        parent = Path(pending.pop())
         try:
-            with os.scandir(pending.pop()) as entries:
+            with os.scandir(parent) as entries:
                 for entry in entries:
+                    if install_only and (
+                        (parent == root and entry.name in {"data", "deliverables", ".git"})
+                        or (parent == root / "runtime" and entry.name not in installed_runtime)
+                    ):
+                        continue
                     try:
                         info = entry.stat(follow_symlinks=False)
                     except FileNotFoundError:
                         continue
-                    if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                    if os.name == "nt" and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
                         if installed_peer_link(Path(entry.path)):
                             continue
                         raise OSError("Project contains a reparse point")
@@ -80,7 +92,7 @@ def service(args, cwd, env, logfile):
     process = subprocess.Popen(
         [str(value) for value in args], cwd=cwd, env=env,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-        creationflags=subprocess.CREATE_NO_WINDOW,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     Thread(target=log_stream, args=(process, logfile), daemon=True).start()
     return process
@@ -110,7 +122,7 @@ def configured_environment(mode, data_dir, scratch):
         "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1",
         "LANGSMITH_TRACING": "false", "OTEL_SDK_DISABLED": "true",
         "ZHANGPU_HARNESS_MODE": mode, "HOME": str(scratch), "USERPROFILE": str(scratch),
-        "TEMP": str(scratch), "TMP": str(scratch), "APPDATA": str(scratch), "LOCALAPPDATA": str(scratch),
+        "TEMP": str(scratch), "TMP": str(scratch), "TMPDIR": str(scratch), "APPDATA": str(scratch), "LOCALAPPDATA": str(scratch),
     })
     if mode == "deepseek":
         env["ZHANGPU_HARNESS_DEEPSEEK_KEY"] = os.environ["ZHANGPU_HARNESS_DEEPSEEK_KEY"]
@@ -201,14 +213,19 @@ if __name__ == "__main__":
     parser.add_argument("--launch-id")
     options = parser.parse_args()
     if options.measure:
-        measured = size()
+        measured = size(install_only=True)
         print(measured)
         raise SystemExit(1 if measured >= INSTALL_LIMIT else 0)
     if RUNTIME.resolve() != RUNTIME:
         raise SystemExit("The upgrade runtime directory must be local to this project.")
     with (RUNTIME / "launcher.lock").open("a+b") as lock:
         try:
-            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             raise SystemExit("The upgrade launcher is already running.") from None
         if options.verification:

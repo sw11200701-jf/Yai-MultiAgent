@@ -9,7 +9,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "source/web/apps/web"
-OUT = ROOT / "deliverables/Yai-MultiAgent-native-20261127-win-x64.zip"
+OUT = ROOT / "deliverables/Yai-MultiAgent-native-20261130-win-x64.zip"
 PART = OUT.with_suffix(".zip.partial")
 PREFIX = "Yai/"
 PY = "runtime/venv/Scripts"
@@ -18,7 +18,9 @@ PY = "runtime/venv/Scripts"
 def tree(archive, src, dest, exclude=(), skip_files=()):
     if not src.is_dir():
         raise FileNotFoundError(src)
-    for parent, dirs, files in os.walk(src):
+    def fail(error):
+        raise error
+    for parent, dirs, files in os.walk(src, onerror=fail):
         dirs[:] = sorted(d for d in dirs if d not in {"__pycache__", ".git", *exclude})
         for name in sorted(files):
             if (Path(parent) / name).relative_to(src).as_posix() in skip_files:

@@ -353,6 +353,7 @@ source/web/apps/web/components/application-api-view.tsx
 source/web/apps/web/components/approval-inbox.tsx
 source/web/apps/web/components/artifact-file-cards.tsx
 source/web/apps/web/components/asset-api-access.tsx
+source/web/apps/web/components/publication-access-check.tsx
 source/web/apps/web/components/asset-publication.tsx
 source/web/apps/web/components/asset-recycle-bin.tsx
 source/web/apps/web/components/auth-gate.tsx
@@ -605,6 +606,7 @@ tests/knowledge_search_smoke.py
 tests/model_credentials_docs_smoke.py
 tests/model_network_smoke.py
 tests/platform_api_smoke.py
+tests/portable_release.py
 tests/platform_database_smoke.py
 tests/slicing_model_approvals_smoke.py
 tests/smoke.py
@@ -616,3 +618,4 @@ tests/workspace_publication_smoke.py
 tools/build_portable.py
 tools/portable-sources.txt
 verify.py
+source/api/services/api/app/harness_runtime.py

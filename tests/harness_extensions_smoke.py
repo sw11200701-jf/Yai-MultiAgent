@@ -39,7 +39,7 @@ def free_port():
 def service(args, env, cwd, log):
     with log.open("w+", encoding="utf-8") as output:
         process = subprocess.Popen(args, env=env, cwd=cwd, stdout=output, stderr=subprocess.STDOUT,
-                                   creationflags=subprocess.CREATE_NO_WINDOW)
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
             yield process
         except BaseException:

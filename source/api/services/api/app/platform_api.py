@@ -218,15 +218,21 @@ def _exchange(session,body,request):
  write_lock(session)
  raw=body.api_key.get_secret_value();match=re.fullmatch(r'yak_([0-9a-f]{32})_[A-Za-z0-9_-]{43}',raw);row=_row(session,'platform_api_key','pkey_'+match[1]) if match else None;key=_value(row) if row else {}
  if not row or not key.get('active') or not hmac.compare_digest(digest(raw),key.get('secret_hash','0'*64)):raise AppError('PLATFORM_KEY_INVALID','平台凭据无效或已撤销',401)
+ request.state.log_actor=(row.tenant_id,row.workspace_id,row.resource_id)
+ _,receipt=_issue_scoped_token(session,row,body.workspace_ids)
+ return receipt
+
+def _issue_scoped_token(session,row,selected):
+ key=_value(row)
+ if not key.get('active'):raise AppError('PLATFORM_KEY_REVOKED','这把密钥已撤销，请选择有效密钥',403)
  owner=session.get(User,key['owner_id'],populate_existing=True)
  if not owner or not owner.active or owner.must_change_password:raise AppError('PLATFORM_SUBJECT_REVOKED','凭据所属账号已不可用',401)
- request.state.log_actor=(row.tenant_id,row.workspace_id,row.resource_id)
- selected=body.workspace_ids;grants=[g for g in key['spaces'] if selected is None or g['workspace_id'] in selected]
+ grants=[g for g in key['spaces'] if selected is None or g['workspace_id'] in selected]
  if selected and set(selected)!={g['workspace_id'] for g in grants}:raise AppError('WORKSPACE_DENIED','请求包含未授权空间',403)
  for grant in grants:space_subject(session,owner,grant['workspace_id'])
  identifier=secrets.token_hex(16);token='yat_'+identifier+'_'+secrets.token_urlsafe(32);expiry=(now()+timedelta(minutes=15)).isoformat();value={'id':'ptoken_'+identifier,'key_id':key['id'],'secret_hash':digest(token),'credential_revision':key['credential_revision'],'source_role':owner.role,'source_role_id':owner.role_id,'spaces':grants,'expires_at':expiry,'revoked':False,'created_at':utc_now()};_put(session,'platform_api_token',value['id'],value,row.tenant_id,row.workspace_id,owner.id)
  token_state(session,value['id'])
- return {'access_token':token,'token_type':'Bearer','expires_in':900,'expires_at':expiry,'workspace_ids':[g['workspace_id'] for g in grants]}
+ return value['id'],{'access_token':token,'token_type':'Bearer','expires_in':900,'expires_at':expiry,'workspace_ids':[g['workspace_id'] for g in grants]}
 
 def revoke_subject_tokens(session,user_id):
  created={row.resource_id for row in session.scalars(select(Resource).where(Resource.kind=='platform_api_key')) if _value(row).get('created_by')==user_id}

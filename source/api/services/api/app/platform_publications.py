@@ -16,6 +16,7 @@ class Publish(Strict):
     expected_revision: int = Field(default=0, ge=0)
     agent_version_id: str | None = None
     runtime_policy: PublicationPolicy = Field(default_factory=PublicationPolicy)
+    auto_configure: bool = False
 
 class Enabled(Strict):
     expected_revision: int = Field(ge=1)
@@ -57,6 +58,7 @@ def publication_summary(row):
     value=_value(row);bundle=value['bundle'];space=row.workspace_id
     return {'id':row.resource_id,'version':value['version'],'created_at':row.created_at,
         'source':bundle['source_identity'],'input_schema':bundle['input_schema'],'output_schema':bundle['output_schema'],
+        'runtime_policy':bundle['runtime_policy'],
         'invoke_url':f'/api/platform/v1/spaces/{space}/publications/{row.resource_id}/invoke',
         'result_url':f'/api/platform/v1/spaces/{space}/runs/{{run_id}}','snapshot_sha256':value['bundle_sha256']}
 
@@ -78,7 +80,10 @@ def publish(kind:str,identifier:str,body:Publish,request:Request,session=Depends
     value=_value(row) if row else {'revision':0,'enabled':False,'versions':[]}
     if value['revision']!=body.expected_revision:raise AppError('PUBLICATION_CONFLICT','发布配置已变化，请刷新',409)
     source={'kind':kind,'id':identifier,'version_id':body.agent_version_id}
-    bundle=prepare_release(session,context,source,body.runtime_policy.model_dump(),permission='platform.api.publish')
+    automatic = body.auto_configure or 'runtime_policy' not in body.model_fields_set
+    defaults = {'token_reservation', 'timeout_seconds'} - body.runtime_policy.model_fields_set if automatic else set()
+    bundle=prepare_release(session,context,source,body.runtime_policy.model_dump(),permission='platform.api.publish',
+                           automatic_fields=defaults)
     publication_id=new_id('pub');version=len(value['versions'])+1
     publication=_put(session,'platform_publication',publication_id,{'id':publication_id,'version':version,
         'config_id':config_id(kind,identifier),'bundle':bundle,'bundle_sha256':bundle_digest(bundle)},context.tenant_id,context.workspace_id,context.operator_id)
@@ -122,6 +127,56 @@ def authorized_publication(session,context,publication_id,execute=True):
             from app.resource_policy import require_execute
             require_execute(session,context,kind,identifier)
     return value
+
+class AccessCheck(Strict):
+    key_id: str = Field(min_length=1, max_length=160)
+    check_material_upload: bool = False
+
+
+@manage.post('/platform/assets/{kind}/{identifier}/api/versions/{publication_id}/check-access')
+def check_publication_access(kind: str, identifier: str, publication_id: str, body: AccessCheck,
+                             request: Request, session=Depends(get_session)):
+    from app.platform_api import _human, _managed_key, _issue_scoped_token, _rule, LEVELS, authorize_save
+
+    manager = _human(request, session)
+    context, config = _asset(request, session, kind, identifier)
+    if not config or publication_id not in _value(config)['versions']:
+        raise AppError('NOT_FOUND', '此资源没有所选发布版本', 404)
+    key_row = _managed_key(session, manager, body.key_id)
+    key = _value(key_row)
+    scope = next((grant for grant in key['spaces'] if grant['workspace_id'] == context.workspace_id), None)
+    # Exercise the same authorization path as a new caller. Even a successful check
+    # discards its credential, and never enters invocation admission or the scheduler.
+    probe = session.begin_nested()
+    try:
+        token_id, _ = _issue_scoped_token(session, key_row, [context.workspace_id])
+        caller = platform_context(session, token_id, context.workspace_id)
+        authorized_publication(session, caller, publication_id)
+        if body.check_material_upload:
+            authorize_save(session, caller, kind='knowledge_base', identifier=None, row=None, payload={})
+        return {'allowed': True}
+    except AppError as error:
+        if error.status_code >= 500:
+            raise
+        message = error.message
+        if error.code == 'EXECUTE_DENIED' and scope:
+            level, executable = _rule(scope, kind, identifier)
+            if not scope['execute']:
+                message = '打开这把密钥的授权配置，将空间用途设为「运行工作流或智能体」。需要上传材料时请选择「上传材料并运行工作流或智能体」。'
+            elif level < LEVELS['read'] or not executable:
+                message = '在指定资源中添加当前资源，设为可读取并勾选可执行，同时将空间内容权限设为可读取或可编辑。'
+            else:
+                message = '请核对密钥所属账号和授权人对当前资源及依赖智能体的执行权限。'
+        elif error.code == 'WORKSPACE_DENIED' and not scope:
+            message = '在这把密钥的授权配置中添加当前空间。'
+        elif error.code == 'NOT_FOUND':
+            message = '请检查发布来源及其依赖是否仍然可用，并核对密钥和账号对这些资源的读取权限。'
+        elif error.code == 'PLATFORM_WRITE_DENIED':
+            message = '运行授权已通过。要创建用于上传材料的知识库，请将空间用途设为「上传材料并运行工作流或智能体」。'
+        return {'allowed': False, 'code': error.code, 'message': message}
+    finally:
+        probe.rollback()
+
 
 def authorize_run_publication(session,context,run,*,execute=False):
     identity=run.get('request',{}).get('platform_publication')

@@ -232,3 +232,28 @@
 }
 .resizableWorkspace[data-compact=true] .canvasTools button {flex:none;white-space:nowrap}
 .resizableWorkspace[data-compact=true] .canvas :global(.react-flow__minimap) {bottom:8px}
+
+.studio {container: workflowStudio / inline-size}
+.listHeader {flex-wrap:wrap;justify-content:flex-start}
+.listHeader > div:has(h1) {flex:1 1 18rem;min-width:min(18rem,100%)}
+.listHeader > div:has(select) {max-width:100%}
+@container workflowStudio (max-width: 900px) {
+  .listHeader {gap:10px;padding:18px}
+  .listHeader > div:has(h1) {flex-basis:100%}
+  .listHeader > div:has(select) {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+  .listToolbar {flex-wrap:wrap;padding-inline:18px}
+  .listToolbar input {min-width:0;flex:1 1 12rem}
+  .workflowGrid {grid-template-columns:repeat(auto-fill,minmax(min(255px,100%),1fr))}
+  .toolbar {position:relative;flex-wrap:wrap}
+  .toolbarActions {flex:1 1 100%;justify-content:flex-start}
+  .moreActions {position:static}
+  .moreActions > div {
+    left:8px;
+    right:auto;
+    top:100%;
+    width:min(220px,calc(100% - 16px));
+    box-sizing:border-box;
+    max-height:55dvh;
+    overflow-y:auto;
+  }
+}

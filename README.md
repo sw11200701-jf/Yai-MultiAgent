@@ -13,6 +13,21 @@ Yai MultiAgent 将工作台、工作流、知识库、数据表和模型管理�
 .\runtime\venv\Scripts\python.exe -B .\verify.py --seed-demo
 ```
 
+### 发布工作流并检查调用权限
+
+在工作流或智能体详情打开「API 接入配置」，点「发布 API 版本」。默认由平台计算令牌预留和调用超时。选中已发布版本和业务系统使用的密钥，点「检查授权」。需要先上传材料的业务还可以勾选创建材料知识库的权限检查。页面支持直接修改所选密钥的授权，保存后回到同一版本复查。授权检查不会发起模型调用。
+
+### Windows 打包和验收
+
+在源码目录运行以下命令。构建检查统计程序和安装依赖，私有数据和历史验收目录保留原有权限。打包分两步，先收集随包运行环境，再校验并写入成品。
+
+```powershell
+.\build.ps1
+.\runtime\venv\Scripts\python.exe tools/build_portable.py vendors
+.\runtime\venv\Scripts\python.exe tools/build_portable.py finish
+.\runtime\venv\Scripts\python.exe tests/portable_release.py deliverables/Yai-MultiAgent-native-20261130-win-x64.zip
+```
+
 ### 手动管理
 
 ```powershell

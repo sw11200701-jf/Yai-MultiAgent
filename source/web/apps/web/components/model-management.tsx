@@ -251,7 +251,7 @@ export default function ModelManagement(){
    <p className="hint">平台目录通常不提供完整能力与上下文上限，添加时请核对模型参数；拉取目录不会自动发布模型。</p>
   </section>}
   {busy&&<p role="status" className="subtle">正在处理，请稍候…</p>}
-  {error&&<Alert type="error" message={errorTitle} description={<>{error}<SupportReference value={failure?.request_id}/></>}/>}
+  {!editing&&!testTarget&&error&&<Alert type="error" message={errorTitle} description={<>{error}<SupportReference value={failure?.request_id}/></>}/>}
   <div className={styles.checkSummary}><strong>平台连接检查</strong>{selected&&checkView(connectionChecks[checkKey(currentIdentityEpoch(),selected)])}<p>以下为本页会话记录，仅对应当前配置；刷新页面后不保留。</p></div>
   <div className={styles.modelHeading}><h3>平台下的模型 <span>{models.length}</span></h3><p>连接测试检查平台服务；测试推理由你填写内容并主动发送到所选模型。</p></div>
   {modelsError&&<Alert type="error" message="模型读取失败" description={modelsError} action={<Button onClick={()=>void choose(selected)} loading={loading}>重试读取模型</Button>}/>}
@@ -262,7 +262,7 @@ export default function ModelManagement(){
    {title:'上下文 / 最大输出',render:(_,m)=>`${m.context_window} / ${m.max_output_tokens}`},
    {title:'操作',render:(_,m)=>m.can_manage?<Space wrap>{visibilityAction('model',m)}<Button size="small" disabled={busy} onClick={()=>edit('model',m)}>编辑</Button><Button size="small" disabled={busy||!selected.approved||!m.approved} onClick={()=>prepareTrial(m.id)}>测试推理</Button><Popconfirm title="归档此模型？已有引用时服务会拒绝。" disabled={busy} onConfirm={()=>act(async current=>{await request(`/models/${encodeURIComponent(m.id)}?expected_revision=${m.revision}`,{method:'DELETE'});if(!current())return;await choose(selected);window.dispatchEvent(new Event('zhangpu:model-catalog-changed'));})}><Button size="small" disabled={busy} danger>归档</Button></Popconfirm></Space>:<span>只读</span>}
   ]}/>
- </>:<div className={styles.empty}><p>{providers.length?'选择一个平台查看模型与设置。':'创建平台后，可在这里管理模型与测试推理。'}</p>{error&&<Alert type="error" message={errorTitle} description={<>{error}<SupportReference value={failure?.request_id}/></>}/>}</div>}
+ </>:<div className={styles.empty}><p>{providers.length?'选择一个平台查看模型与设置。':'创建平台后，可在这里管理模型与测试推理。'}</p>{!editing&&!testTarget&&error&&<Alert type="error" message={errorTitle} description={<>{error}<SupportReference value={failure?.request_id}/></>}/>}</div>}
  </section>
  </Modal>
  {manage&&<div className={styles.addFromTemplate} aria-label="底部添加平台入口"><span>需要新增模型平台？</span><Button type="link" disabled={busy} onClick={addProvider}>从模板添加平台</Button></div>}
@@ -279,8 +279,9 @@ export default function ModelManagement(){
   {presetsLoading&&<p role="status">正在读取模板…</p>}
   <div className={styles.templates}>{presets.filter(p=>p.id!=='custom').map(p=><article key={p.id}><h3>{p.name}</h3><p>{p.description}</p>{(p.endpoint_notes?.length>0||p.documentation_url)&&<details><summary>地址与使用说明</summary>{p.endpoint_notes?.map((note:string,index:number)=><p key={index}>{note}</p>)}{p.documentation_url&&<a href={p.documentation_url} target="_blank" rel="noopener noreferrer">官方说明 ↗</a>}</details>}<Button onClick={()=>edit('provider',undefined,p)}>使用模板</Button></article>)}<article><h3>自定义平台</h3><p>使用兼容 OpenAI 的服务地址，自行填写平台设置。</p><Button onClick={()=>edit('provider')}>自定义配置</Button></article></div>
  </Modal>
- <Modal zIndex={modalLayers.editor} getContainer={portalContainer} focusTriggerAfterClose={false} afterClose={restoreInnerFocus} keyboard={!confirming&&!busy} closable={!confirming&&!busy} cancelButtonProps={{disabled:busy||confirming}} centered styles={{body:{maxHeight:'calc(100vh - 200px)',overflowY:'auto'}}} forceRender width={620} title={editing?`${editing.value?'编辑':'添加'}${editing.kind==='provider'?'模型平台':'模型'}`:''} open={!!editing} confirmLoading={busy} okButtonProps={{disabled:!manage}} maskClosable={false} onCancel={async()=>{const epoch=currentIdentityEpoch();if(await checkLeave()===true&&valid(epoch)){setEditing(undefined);setDirty(false);form.resetFields();}}} onOk={()=>void save()}>
-  <Form form={form} layout="vertical" onValuesChange={()=>setDirty(true)}>{sharingField}{editing?.value&&!reviewer&&<p className="hint">修改模型或平台连接设置后需要重新审批；仅替换同一平台的密钥会保留原审批状态。</p>}{editing?.kind==='provider'?providerFields:modelFields}</Form>{error&&<Alert type="error" message={errorTitle} description={<>{error}<SupportReference value={failure?.request_id}/></>}/>}
+ <Modal zIndex={modalLayers.editor} getContainer={portalContainer} focusTriggerAfterClose={false} afterClose={restoreInnerFocus} keyboard={!confirming&&!busy} closable={!confirming&&!busy} cancelButtonProps={{disabled:busy||confirming}} centered className={styles.editorModal} forceRender width={620} title={editing?`${editing.value?'编辑':'添加'}${editing.kind==='provider'?'模型平台':'模型'}`:''} open={!!editing} confirmLoading={busy} okButtonProps={{disabled:!manage}} maskClosable={false} onCancel={async()=>{const epoch=currentIdentityEpoch();if(await checkLeave()===true&&valid(epoch)){setEditing(undefined);setDirty(false);setError('');setFailure(undefined);form.resetFields();}}} onOk={()=>void save()}>
+  {editing&&error&&<Alert className={styles.editorNotice} type="error" showIcon closable onClose={()=>{setError('');setFailure(undefined);}} message={errorTitle} description={<>{error}<SupportReference value={failure?.request_id}/></>}/>}
+  <Form className={styles.editorFields} form={form} layout="vertical" onValuesChange={()=>setDirty(true)}>{sharingField}{editing?.value&&!reviewer&&<p className="hint">修改模型或平台连接设置后需要重新审批；仅替换同一平台的密钥会保留原审批状态。</p>}{editing?.kind==='provider'?providerFields:modelFields}</Form>
  </Modal>
  </div>;
 }

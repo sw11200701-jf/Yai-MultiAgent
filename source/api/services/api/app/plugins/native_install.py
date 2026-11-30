@@ -21,13 +21,12 @@ from app.context import get_context
 from app.data_access import roles_for_user
 from app.db import get_session
 from app.errors import AppError
+from app.harness_runtime import ROOT, BRIDGE, node_executable
 from app.rbac import RUN_PERMISSIONS, audit, require_any_permission
 from app.settings import settings
 from .native_catalog import SAMPLE, market_items
 from .permissions import require_page
 
-ROOT = Path(__file__).resolve().parents[6]
-BRIDGE = ROOT / "harness"
 REGISTRY = "https://registry.npmjs.org"
 NAME = re.compile(r"(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*")
 VERSION = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
@@ -139,14 +138,6 @@ def checked(name, version):
     raise AppError("NATIVE_NOT_IN_CATALOG", "目录中没有这个可安装版本，请刷新目录", 422)
 
 
-def node_executable():
-    shipped = BRIDGE / "node_modules/node-win-x64/bin/node.exe"
-    node = str(shipped) if os.name == "nt" and shipped.is_file() else shutil.which("node")
-    if not node:
-        raise AppError("NATIVE_RUNTIME_MISSING", "缺少 Node 运行环境，请修复安装包", 503)
-    return node
-
-
 def npm_cli(node):
     candidates = [ROOT / "runtime/npm/bin/npm-cli.js", Path(node).parent / "node_modules/npm/bin/npm-cli.js"]
     npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
@@ -161,6 +152,8 @@ def npm_cli(node):
 
 def prepare(base, stage, name, version, market_range):
     node = node_executable()
+    if not node:
+        raise AppError("NATIVE_RUNTIME_MISSING", "缺少 Node 运行环境，请修复安装包", 503)
     env = {k: v for k, v in os.environ.items() if k.upper() in {"SYSTEMROOT", "WINDIR", "TEMP", "TMP",
            "TMPDIR", "PATH", "PATHEXT", "COMSPEC", "LC_ALL", "LANG"}}
     env["PATH"] = str(Path(node).parent) + os.pathsep + env.get("PATH", "")

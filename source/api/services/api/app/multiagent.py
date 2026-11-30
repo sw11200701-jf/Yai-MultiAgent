@@ -6,7 +6,6 @@ import hmac
 import json
 import logging
 import os
-from pathlib import Path
 import secrets
 import subprocess
 import time
@@ -26,13 +25,11 @@ from app.plugins.native_install import pinned_patches
 from app.model_catalog.service import resolve_runtime_model, usable_catalog
 from app.errors import AppError
 from app.harness_access import TurnBinding, scope_changed
+from app.harness_runtime import BRIDGE, node_executable, runtime_ready
 from app.multiagent_tools import ARGUMENTS, agent_result, authorized_agents, execute_tool, read_agent_run
 from app.plugins.harness_extension_turn import ExtensionTurn, MODELS as EXTENSIONS, router as confirmations
 from app.rbac import RUN_PERMISSIONS, audit, require_any_permission
 
-ROOT = Path(__file__).resolve().parents[5]
-BRIDGE = ROOT / "harness"
-NODE = BRIDGE / "node_modules/node-win-x64/bin/node.exe"
 PORT = 8263
 ACTIVE = asyncio.Semaphore(2)
 MAX_CALLS = 12
@@ -221,7 +218,7 @@ async def execute(task, context, model_config, run_id, binding):
                 }
                 env.update({
                     "DSH_HOME": temporary, "HOME": temporary, "USERPROFILE": temporary,
-                    "TEMP": temporary, "TMP": temporary, "ZHANGPU_MODEL": model,
+                    "TEMP": temporary, "TMP": temporary, "TMPDIR": temporary, "ZHANGPU_MODEL": model,
                     "ZHANGPU_MODEL_KEY": key, "ZHANGPU_MODEL_URL": endpoint,
                     "ZHANGPU_TOOL_PORT": str(server.sockets[0].getsockname()[1]), "ZHANGPU_TOOL_TOKEN": capability,
                     "OTEL_SDK_DISABLED": "true",
@@ -229,7 +226,7 @@ async def execute(task, context, model_config, run_id, binding):
                 # Allow the SDK's 60s cold initialization, the existing 80s turn and shutdown.
                 async with asyncio.timeout(160):
                     process = await asyncio.create_subprocess_exec(
-                        str(NODE), str(BRIDGE / "run.mjs"), cwd=temporary, env=env,
+                        node_executable(), str(BRIDGE / "run.mjs"), cwd=temporary, env=env,
                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
                     )
@@ -323,9 +320,9 @@ async def execute(task, context, model_config, run_id, binding):
 def status(request: Request, session=Depends(get_session)):
     binding = TurnBinding.bind(identity(request), session)
     if selected_model(identity(request), session):
-        return {"mode": "catalog", "scope_epoch": binding.digest, "available": NODE.is_file()}
+        return {"mode": "catalog", "scope_epoch": binding.digest, "available": runtime_ready()}
     mode = os.environ.get("ZHANGPU_HARNESS_MODE", "unconfigured")
-    return {"mode": mode, "scope_epoch": binding.digest, "available": NODE.is_file() and (
+    return {"mode": mode, "scope_epoch": binding.digest, "available": runtime_ready() and (
         mode == "fixture" or (mode == "deepseek" and bool(os.environ.get("ZHANGPU_HARNESS_DEEPSEEK_KEY")))
     )}
 
@@ -341,7 +338,7 @@ def agents(request: Request, session=Depends(get_session)):
 def start(task: Task, request: Request, session=Depends(get_session)):
     context = identity(request)
     config = configuration(context, session)
-    if not NODE.is_file():
+    if not runtime_ready():
         raise AppError("HARNESS_UNAVAILABLE", "DeepSeek Harness 运行时尚未安装", 503)
     binding = TurnBinding.bind(context, session)
     run_id = secrets.token_hex(12)

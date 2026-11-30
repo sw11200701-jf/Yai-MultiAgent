@@ -39,6 +39,41 @@ def human_publish(owner):
     return flow_publication, agent_publication
 
 
+def check_access_preview(owner, workspace, flow, agent):
+    from sqlalchemy import func, select
+    from app.db import Resource, SessionLocal
+
+    def count(kind):
+        with SessionLocal() as session:
+            return session.scalar(select(func.count()).select_from(Resource).where(Resource.kind == kind))
+
+    def make_key(**grant):
+        return body(post(owner, '/platform/keys', {'name': 'Preview fixture', 'spaces': [
+            {'workspace_id': workspace, **grant}]}), 201)['key']['id']
+
+    def path(publication, version_id=None):
+        source = publication['source']
+        return f"/platform/assets/{source['kind']}/{source['id']}/api/versions/{version_id or publication['id']}/check-access"
+
+    def preview(publication, key_id, upload=False):
+        return body(post(owner, path(publication), {'key_id': key_id, 'check_material_upload': upload}), 200)
+
+    before = [count(kind) for kind in ('platform_api_token', 'platform_invocation', 'run')]
+    scoped = make_key(access='read', execute=True, resources=[
+        {'kind': 'workflow', 'resource_id': flow['source']['id'], 'access': 'read', 'execute': True}])
+    assert preview(flow, scoped) == {'allowed': True}
+    assert preview(flow, scoped, True)['code'] == 'PLATFORM_WRITE_DENIED'
+    assert preview(agent, scoped)['code'] == 'EXECUTE_DENIED'
+    closed = make_key(access='write', allow_create=True, all_resources=True)
+    assert '空间用途' in preview(flow, closed)['message']
+    wide = make_key(access='write', allow_create=True, execute=True, all_resources=True)
+    assert preview(agent, wide, True) == {'allowed': True}
+    body(post(owner, path(flow, agent['id']), {'key_id': wide}), 404)
+    body(post(owner, '/platform/keys/' + wide + '/revoke', {}), 200)
+    assert preview(agent, wide)['code'] == 'PLATFORM_KEY_REVOKED'
+    assert before == [count(kind) for kind in ('platform_api_token', 'platform_invocation', 'run')]
+
+
 def check():
     assert os.environ.get('FINANCE_DATA_DIR')
     with TestClient(app, base_url=ORIGIN, client=('127.0.0.1', 53000)) as owner:
@@ -182,7 +217,9 @@ def check():
             call('POST', doc_path + '/restore')
             assert not search('invoice reimbursement')
 
-            for index, publication in enumerate(human_publish(owner)):
+            publications = human_publish(owner)
+            check_access_preview(owner, workspace, *publications)
+            for index, publication in enumerate(publications):
                 invoke = '/publications/' + publication['id'] + '/invoke'
                 idem = {'Idempotency-Key': f'fixture-call-{index}'}
                 call('GET', '/publications/' + publication['id'])
