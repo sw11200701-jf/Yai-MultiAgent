@@ -61,13 +61,36 @@ def _parent(session, row):
     return asset_row(session, "agent", json.loads(row.payload).get("agent_id"), row.tenant_id, row.workspace_id)
 
 
-def state(session, row):
+def _policy(session, row):
     if row.kind == "agent_version":
         row = _parent(session, row)
     if row is None or row.kind not in KINDS:
         return None
     marker = session.scalar(select(Resource).where(_marker_match(Resource, row)).execution_options(populate_existing=True))
     return json.loads(marker.payload) if marker else None
+
+
+def state(session, row):
+    """Only a human release creates an executable publication snapshot."""
+    policy = _policy(session, row)
+    return None if policy and policy.get("draft_only") else policy
+
+
+def private_draft(session, row):
+    policy = _policy(session, row)
+    return policy if policy and policy.get("draft_only") else None
+
+
+def mark_private_draft(session, context, row, fingerprint, **metadata):
+    # The existing publication ACL also governs list queries and platform keys.
+    # No published snapshot, audience, or runnable version is minted here.
+    from app.platform_api import _put
+    if row is None or row.owner_id != context.operator_id or _policy(session, row) is not None:
+        raise AppError("ASSET_PUBLICATION_CONFLICT", "无法将已有项目改成自动草稿", 409)
+    value = {**metadata, "visibility": "private", "user_ids": [], "role_ids": [],
+             "owner_id": row.owner_id, "draft_only": True, "revision": 0,
+             "draft_fingerprint": fingerprint}
+    _put(session, MARKER, str(row.id), value, row.tenant_id, row.workspace_id, row.owner_id)
 
 
 def allows(session, subject, publication):
@@ -81,9 +104,11 @@ def allows(session, subject, publication):
 
 def override(session, subject, row):
     """A managed release replaces grants for other users, without granting edits."""
-    publication = state(session, row)
+    publication = _policy(session, row)
     if publication is None or subject.id == publication["owner_id"]:
         return None
+    if publication.get("draft_only"):
+        return False
     if row.kind == "agent_version":
         parent = _parent(session, row)
         if parent is None or asset_row(session, "asset_archive", str(parent.id), row.tenant_id, row.workspace_id):
@@ -135,6 +160,15 @@ def filter_access(session, subject, kind, access, legacy):
     return (legacy & unmanaged_or_owned) | policy_exists(owner != subject.id, audience)
 
 
+def _workspace_admin(context, row):
+    from app.harness_access import delegated_scope
+    if delegated_scope.get() is not None: return False
+    return (context.principal_type == "human" and getattr(context, "role", None) == "super_admin"
+            and getattr(context, "session_id", None)
+            and not getattr(context, "event_authority", False) and context.actor_id == context.operator_id
+            and (context.tenant_id, context.workspace_id) == (row.tenant_id, row.workspace_id))
+
+
 def view_payload(session, context, row, value):
     if row.kind == "agent_version":
         value.pop("workspace_audience", None)
@@ -142,7 +176,7 @@ def view_payload(session, context, row, value):
     if row.kind not in KINDS or context.principal_type == "service":
         return value
     publication = state(session, row)
-    if publication is None or publication["owner_id"] == context.actor_id:
+    if publication is None or publication["owner_id"] == context.actor_id or _workspace_admin(context, row):
         return value
     if row.kind == "workflow":
         return publication["workflow"]
@@ -153,10 +187,12 @@ def view_payload(session, context, row, value):
 
 
 def summary(session, context, row, value=None):
-    publication = state(session, row)
+    publication = _policy(session, row)
+    if publication and publication.get("draft_only"):
+        return {"status": "draft", "visibility": "private", "revision": 0, "version": None}
     if publication:
         result = {key: publication[key] for key in ("visibility", "version", "revision", "published_at")}
-        if publication["owner_id"] == context.actor_id:
+        if publication["owner_id"] == context.actor_id or _workspace_admin(context, row):
             result.update(user_ids=publication["user_ids"], role_ids=publication["role_ids"])
         return {**result, "status": "published"}
     value = value if value is not None else json.loads(row.payload)
@@ -174,7 +210,7 @@ def summary(session, context, row, value=None):
 
 
 def require_owner(context, row):
-    if row is None or row.owner_id != context.actor_id or context.principal_type != "human":
+    if row is None or context.principal_type != "human" or (row.owner_id != context.actor_id and not _workspace_admin(context, row)):
         raise AppError("ASSET_PUBLISH_OWNER_REQUIRED", "只有资源所有者可以发布并设置公开范围", 403)
 
 

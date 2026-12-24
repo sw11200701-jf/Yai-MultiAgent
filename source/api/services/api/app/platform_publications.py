@@ -189,12 +189,23 @@ def project_result(session,context,run):
     from app.external_api.projection import public_outputs
     authorize_dependencies(session,context,run)
     identity=run['request']['platform_publication'];value=authorized_publication(session,context,identity['id'],execute=False)
+    if value['bundle_sha256'] != identity.get('sha256'):
+        raise AppError('PUBLICATION_CHANGED','运行发布身份不匹配',409)
     result={'run_id':run['id'],'publication_id':identity['id'],'status':run['status'],
         'result_url':f'/api/platform/v1/spaces/{context.workspace_id}/runs/{run["id"]}'}
     if run['status']=='succeeded':
         from app.platform_files import normalize_outputs
         result['outputs']=public_outputs(normalize_outputs(session,context,run.get('outputs',{}),value['bundle']['output_schema']),value['bundle']['output_schema'])
     if run.get('error'):result['error']={'code':run['error'].get('code','EXECUTION_FAILED'),'message':'执行未完成，请联系资源管理员查看运行记录'}
+    if result.get('error', {}).get('code') == 'OUTPUT_SCHEMA_MISMATCH':
+        from app.agents.prompts import SCHEMA_FAILURES
+        reason = (run['error'].get('details') or {}).get('reason')
+        if isinstance(reason, str) and reason in SCHEMA_FAILURES:
+            result['error'].update(reason=reason, message=SCHEMA_FAILURES[reason])
+    if result.get('error', {}).get('code') == 'OUTCOME_UNKNOWN':
+        cause = (run['error'].get('details') or {}).get('cause')
+        if cause == 'MODEL_TIMEOUT':
+            result['error'].update(cause=cause, message='等待模型回复超时，本次请求的结果仍未确认。')
     return result
 
 @runtime.get('/spaces/{workspace_id}/publications/{publication_id}')
@@ -251,4 +262,4 @@ def result(workspace_id:str,run_id:str,request:Request,session=Depends(get_sessi
     context=platform_context(session,request.state.platform_token_id,workspace_id)
     row=_row(session,'platform_run_authorization',run_id,context.tenant_id,context.workspace_id)
     if not row or row.owner_id!=context.operator_id or row.workspace_id!=workspace_id:raise AppError('NOT_FOUND','运行不存在或无权访问',404)
-    return project_result(session,context,get_resource(session,'run',run_id,context))
+    return project_result(session,context,get_resource(session,'run',run_id,context,publication_result=True))

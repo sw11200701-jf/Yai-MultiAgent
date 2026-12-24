@@ -208,10 +208,12 @@ def run(mode, data_dir, verification, launch_id):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--measure", action="store_true")
-    parser.add_argument("--mode", choices=("fixture", "deepseek"), default="fixture")
+    parser.add_argument("--mode", choices=("catalog", "fixture", "deepseek"))
     parser.add_argument("--verification", action="store_true")
     parser.add_argument("--launch-id")
     options = parser.parse_args()
+    if options.mode is None:
+        options.mode = "fixture" if options.verification else "catalog"
     if options.measure:
         measured = size(install_only=True)
         print(measured)

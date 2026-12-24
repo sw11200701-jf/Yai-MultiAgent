@@ -107,7 +107,12 @@ def check():
         workflow_runs = history(alice, "workflow_id=" + flow_id)
         assert len(agent_runs) == 1 and len(workflow_runs) == 2
         assert agent_runs.isdisjoint(workflow_runs)
-        assert history(owner, "agent_id=" + agent_id) == set()
+        # The setup account is the workspace super-admin. An unrelated member
+        # can execute the published agent but cannot inspect Alice's history.
+        assert setup["role"] == "super_admin"
+        assert history(owner, "agent_id=" + agent_id) == agent_runs
+        assert history(bob, "agent_id=" + agent_id) == set()
+        assert bob.get("/api/v1/runs/" + next(iter(agent_runs))).status_code == 404
         assert body(alice.get(f"/api/v1/runs?workflow_id={flow_id}&agent_id={agent_id}"), 422)["error"]["code"] == "RUN_LIST_SCOPE_INVALID"
         assert post(alice, "/runs", {"workflow_id": linked["id"], "prompt": "Denied"}).status_code == 403
         assert body(alice.get(f"/api/v1/agents/{agent_id}/versions"), 200)["items"][0]["id"] == published["id"]

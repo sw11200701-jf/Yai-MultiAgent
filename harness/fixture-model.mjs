@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { nativeToolInstruction } from './native-profile.mjs';
 
-const tools = new Set(['delegate_review', 'find_resources', 'search_knowledge', 'inspect_table', 'query_table', 'run_agent',
+const tools = new Set(['delegate_review', 'find_resources', 'search_knowledge', 'inspect_table', 'query_table', 'run_agent', 'find_projects', 'run_project', 'create_project',
   'list_extensions', 'load_skill', 'call_plugin']);
 
 function contentOf(message) {
@@ -28,6 +28,7 @@ function reply(input) {
     if (process.env.ZHANGPU_VERIFY_FIXTURE === '1' && process.env.ZHANGPU_HARNESS_DEBUG === '1') {
       console.error(tool, detail);
     }
+    if (['find_projects', 'create_project', 'run_project'].includes(tool)) return say('项目处理未完成。' + detail);
     if (['list_extensions', 'load_skill', 'call_plugin'].includes(tool)) {
       return say('无法完成扩展调用。' + detail);
     }
@@ -36,6 +37,38 @@ function reply(input) {
   const prompt = input.messages.filter(m => m.role === 'user').flatMap(contentOf)
     .find(part => part.type === 'text' && part.text.startsWith('本次问题：'))?.text || '';
   const current = prompt.slice('本次问题：'.length).split('\n前文问题，仅用于理解本次请求：')[0].trim();
+  if (process.env.ZHANGPU_VERIFY_FIXTURE === '1' && current === 'FIXTURE_DAMAGED_TEXT') {
+    return say('已完成核\uFFFD\uFFFD\uFFFD与汇总。\n合计 325.35 元。');
+  }
+  // Only the isolated acceptance gateway scripts project decisions. Production
+  // uses the selected model, the real project tools and the normal DAG executor.
+  if (process.env.ZHANGPU_VERIFY_FIXTURE === '1' && /工单周报|工单核算助手/.test(current) && !current.includes('FIXTURE_SCOPE')) {
+    const agent = current.includes('工单核算助手');
+    const failureTest = current.includes('验证异常工单周报');
+    const invalidTest = current.includes('验证格式工单周报');
+    const name = invalidTest ? '格式工单周报' : failureTest ? '异常工单周报' : agent ? '工单核算助手' : '工单周报';
+    const data = current.match(/完成\s*(\d+)\s*件[，, ]+待处理\s*(\d+)\s*件/);
+    if (!outputs.has('find_projects')) return ask('find_projects', {});
+    const found = value('find_projects');
+    const existing = found.items.find(p => p.name === name);
+    if (!data) return say('请补充完成和待处理件数。');
+    if (outputs.has('create_project') || outputs.has('run_project')) {
+      const receipt = value(outputs.has('create_project') ? 'create_project' : 'run_project');
+      if (current.includes('模拟汇总中断')) throw new Error('intentional post-admission failure');
+      if (receipt.status !== 'succeeded') return say('试跑未完成，请查看项目运行记录。');
+      const result = JSON.parse(receipt.output_excerpt);
+      return say(result.text + '。');
+    }
+    // Intentionally stop after discovery. Test only the isolated gateway.
+    if (current.includes('模拟检索停步')) return say('已提交，运行编号 run_invented');
+    if (existing?.accepts_text) return ask('run_project', { id: existing.id });
+    if (!found.can_create) return say('本次合计 ' + (Number(data[1]) + Number(data[2])) + ' 件。' + (found.reason ?? ''));
+    const steps = [{ title: '汇总工单', instruction: '提取完成和待处理件数，给出总件数。' }];
+    if (!agent) steps.push({ title: '生成周报', instruction: '复核上一步的汇总，形成工单周报。' });
+    return ask('create_project', { kind: agent ? 'agent' : 'workflow', name,
+      purpose: invalidTest ? '核对各期工单的格式' : failureTest ? '核对各期异常工单件数' : agent ? '核算当前工单数量' : '按周汇总并核对工单数量',
+      reuse_reason: '需要对每期新工单重复进行同口径统计', steps_json: JSON.stringify(steps) });
+  }
   const native = /^调用原生插件[ \t]+([\w.-]{1,128})(?:\r?\n([\s\S]+))?$/.exec(current);
   if (native) {
     const [, name, parameters] = native;
@@ -147,6 +180,19 @@ function reply(input) {
   return say([...knowledge, '金额合计 ' + (query.rows[0]?.total_amount ?? '无有效数字'), ...query.source_refs].join('\n'));
 }
 
+function projectReply(input) {
+  const content = input.messages.map(m => m.content).join('\n');
+  const data = content.match(/完成\s*(\d+)\s*件[，, ]+待处理\s*(\d+)\s*件/);
+  if (!data || input.tools?.length || input.stream) throw new Error('invalid project input');
+  if (content.includes('验证异常工单周报')) throw new Error('intentional trial failure');
+  const total = Number(data[1]) + Number(data[2]);
+  if (content.includes('复核上一步的汇总')) {
+    if (!content.includes('工单合计 ' + total + ' 件')) throw new Error('missing prior step');
+    return '复核完成，共 ' + total + ' 件';
+  }
+  return '工单合计 ' + total + ' 件';
+}
+
 function slicingReply(input) {
   const stage = input.response_format?.json_schema?.name;
   const system = input.messages.find(message => message.role === 'system').content;
@@ -206,9 +252,13 @@ createServer(async (request, response) => {
     }
     const input = JSON.parse(raw);
     if (slicing) {
-      const value = slicingReply(input);
+      if (input.model === 'zhangpu-fixture' && input.messages.some(m => m.content?.includes('验证格式工单周报'))) {
+        response.writeHead(200, { 'Content-Type': 'application/json' }).end('not-json');
+        return;
+      }
+      const value = input.model === 'zhangpu-fixture' ? projectReply(input) : JSON.stringify(slicingReply(input));
       response.writeHead(200, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: JSON.stringify(value) },
+      response.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: value },
         finish_reason: 'stop' }], usage: { prompt_tokens: 120, completion_tokens: 80, total_tokens: 200 } }));
       return;
     }

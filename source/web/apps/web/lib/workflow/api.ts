@@ -2,7 +2,18 @@ import { currentIdentityEpoch, request, send } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import type { ApprovalDecision, ApprovalInboxItem, AttachmentMetadata, DebugRunRequest, DebugTarget, MessageEnvelope, NodeRegistry, ReadonlyVariableCatalog, RunApproval, RunEventPage, RunExecutionState, RunTracePage, StudioResources, StudioRun, WorkflowDefinition } from './types';
 // GET reads time out explicitly; writes are never retried automatically.
-const read=async<T=Record<string,any>>(path:string):Promise<T>=>{try{return await request<T>(path,typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function'?{signal:AbortSignal.timeout(15000)}:undefined);}catch(e){if((e as Error).name==='TimeoutError')throw Error('读取超过15秒，请重试读取；不会自动重发保存或运行请求。');throw e;}};
+const read = async <T = Record<string, any>>(path: string): Promise<T> => {
+  // Large runs can be persisting documents and checking source grants while the studio polls.
+  const seconds = path.startsWith('/runs/') ? 60 : 15;
+  try {
+    const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(seconds * 1000) : undefined;
+    return await request<T>(path, signal ? { signal } : undefined);
+  } catch (error) {
+    if ((error as Error).name === 'TimeoutError') throw Error('读取超过' + seconds + '秒，请重试读取；不会自动重发保存或运行请求。');
+    throw error;
+  }
+};
 export const workflowApi = {
   createNodeDraft:(workflow:WorkflowDefinition,node_id:string,scope_path:string[]=[])=>send<WorkflowDefinition>('/workflows/node-drafts',{workflow,node_id,scope_path}),
   saveNodeSettings:(id:string,change:import('./node-draft').NodeSettingsChange)=>send<WorkflowDefinition>(`/workflows/${encodeURIComponent(id)}/node-settings`,change,'PUT'),

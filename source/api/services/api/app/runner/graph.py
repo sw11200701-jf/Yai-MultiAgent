@@ -24,6 +24,21 @@ def schema_type(schema,path):
         else: invalid("变量引用指向未声明的输入或输出字段", "undeclared_field")
     return current.get("type")
 
+def _condition_limits(items, reject, depth=0):
+    """Check the static group structure even when comparison operands are references."""
+    if not isinstance(items, list):
+        return 0  # A dynamically supplied list is still checked at execution.
+    if depth > 3 or not 1 <= len(items) <= 16:
+        reject("条件组最多嵌套3层，每组须有1至16项", "condition_group")
+    total = len(items)
+    for item in items:
+        if isinstance(item, dict) and "conditions" in item:
+            total += _condition_limits(item["conditions"], reject, depth+1)
+            if total > 32:
+                reject("包括子组在内，条件总数不能超过32项", "condition_group")
+    return total
+
+
 def validate_graph(workflow,depth=0,scope=None):
     if depth>3: invalid("循环或迭代最多允许嵌套三层", "nested_repeat")
     if workflow.schemaVersion!="2.0": invalid("子流程需要使用 2.0 版工作流", "schema_version")
@@ -98,6 +113,7 @@ def validate_graph(workflow,depth=0,scope=None):
         elif not outgoing[node.id] or any(e.source_port!="default" for e in outgoing[node.id]): reject("请从默认输出端口连接下游节点", "missing_outgoing")
         if node.type=="if_else":
             grouped="conditions" in node.inputs
+            if grouped: _condition_limits(node.inputs["conditions"], reject)
             if not grouped and "left" not in node.inputs: reject("条件分支需要左侧值或条件组", "node_config")
             if grouped != ("logical_operator" in node.config) or grouped and ("left" in node.inputs or "right" in node.inputs):
                 reject("条件组与旧单条件配置不能混合", "node_config")

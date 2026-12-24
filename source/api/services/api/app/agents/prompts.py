@@ -180,16 +180,52 @@ def render_messages(config, inputs):
     return messages, output
 
 
-def validate_output(text, response_format):
+SCHEMA_FAILURES = {
+    "invalid_json": "模型回复无法解析为完整 JSON，请使用简洁的结构化输出。",
+    "object_required": "模型返回了其他类型的 JSON，此节点需要一个对象。",
+    "schema_violation": "模型返回的 JSON 未通过节点配置的字段校验。",
+    "output_limit": "模型达到输出长度上限。请缩短报告或提高该节点的输出上限。",
+}
+
+
+def _unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def _nonfinite(value):
+    raise ValueError("Nonfinite JSON")
+
+
+def parse_json_reply(text):
+    if not isinstance(text, str):
+        raise ValueError("JSON text required")
+    value = text.strip().removeprefix("\ufeff").strip()
+    fence = re.fullmatch(r"```(?:json)?\s*([\s\S]*?)\s*```", value, re.IGNORECASE)
+    return json.loads(fence.group(1) if fence else value, object_pairs_hook=_unique_fields, parse_constant=_nonfinite)
+
+
+def validate_output(text, response_format, *, truncated=False):
     if not response_format or response_format["type"] == "text":
         return None
+    def fail(reason):
+        raise AppError("OUTPUT_SCHEMA_MISMATCH", SCHEMA_FAILURES[reason], 422, {"reason": reason}) from None
+
+    if truncated:
+        fail("output_limit")
     try:
-        parsed = json.loads(text, parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
-        if response_format["type"] == "json_object" and type(parsed) is not dict:
-            raise ValueError()
-        if response_format.get("schema") is not None:
-            # No remote retrieval, including references rebased by a nested $id.
+        parsed = parse_json_reply(text)
+    except (ValueError, RecursionError):
+        fail("invalid_json")
+    if response_format["type"] == "json_object" and type(parsed) is not dict:
+        fail("object_required")
+    if response_format.get("schema") is not None:
+        try:
             Draft202012Validator(response_format["schema"], registry=Registry()).validate(parsed)
-        return parsed
-    except Exception as exc:
-        raise AppError("OUTPUT_SCHEMA_MISMATCH", "模型返回内容不符合JSON或配置的输出结构", 422) from exc
+        except Exception:
+            fail("schema_violation")
+    return parsed

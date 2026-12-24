@@ -1,8 +1,10 @@
 'use client';
+import RunCanvas from './run-canvas';
+import RunDirectory from './run-directory';
 import { menuLabels } from '@/lib/ui-labels';
 import { formatError, type FormattedError } from '@/lib/errors';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Collapse, Space, Table, Tag } from 'antd';
+import { Alert, Button, Collapse, Space, Tag } from 'antd';
 import { ReloadOutlined, StopOutlined } from '@ant-design/icons';
 import { Json, list, request, send, time, currentIdentityEpoch } from '@/lib/api';
 import { Artifacts, ErrorBanner, JsonView, PageTitle, Status } from './shared';
@@ -10,7 +12,7 @@ import DatasetResult from './dataset-result';
 import RunRetentionSummary from './run-retention-summary';
 import { PresentationResult } from './workflow-studio/presentation-result';
 import {useSession} from './auth-gate';
-import {runHref, runInScope, selectedRunAsset} from '@/lib/run-links';
+import {runFilters, runHref, runInScope, runListPage, selectedRunAsset} from '@/lib/run-links';
 import RunEventLinks from './run-event-links';
 import RunHistory from './run-history';
 import type { RunEventPage, StudioEvent } from '@/lib/workflow/types';
@@ -32,6 +34,7 @@ async function readOverview(id: string, signal: AbortSignal, previous?: EventOve
 export default function Runs({onNavigate}:{onNavigate?:(page:string)=>unknown}={}) {
   const {session,permissionsChecking}=useSession();
   const scope = typeof window === 'undefined' ? undefined : selectedRunAsset(location.search);
+  const listPage = typeof window === 'undefined' ? 1 : runListPage(location.search);
   const filter = scope ? '?' + new URLSearchParams({[scope.kind + '_id']: scope.id}).toString() : '';
   const scopeName = scope?.kind === 'workflow' ? '工作流' : '智能体';
   const [assetName, setAssetName] = useState('');
@@ -51,7 +54,9 @@ export default function Runs({onNavigate}:{onNavigate?:(page:string)=>unknown}={
   const overview=useRef<EventOverview | undefined>(undefined);
   const detailRequest=useRef<AbortController | undefined>(undefined);
   function clear(){reads.current++;lists.current++;detailRequest.current?.abort();overview.current=undefined;setRuns([]);setSelected(undefined);setEvents([]);setArtifacts([]);setDataset(undefined);setControlBusy('');}
-  async function load() {const ticket=++lists.current,epoch=currentIdentityEpoch();setListLoading(true);setError('');try {const r=await list('/runs' + filter);if(alive.current&&ticket===lists.current&&epoch===currentIdentityEpoch()){setRuns(r.slice().sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||''))));setListReady(true);}}catch(e){if(alive.current&&ticket===lists.current&&epoch===currentIdentityEpoch()){clear();setListReady(false);setListLoading(false);setError(formatError(e));}}finally{if(alive.current&&ticket===lists.current&&epoch===currentIdentityEpoch())setListLoading(false);}}
+  async function load() {const ticket=++lists.current,epoch=currentIdentityEpoch();setListLoading(true);setError('');try {const r=await list('/runs' + filter);if(alive.current&&ticket===lists.current&&epoch===currentIdentityEpoch()){const sorted=r.slice().sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')));
+      setRuns(sorted);
+      setListReady(true);}}catch(e){if(alive.current&&ticket===lists.current&&epoch===currentIdentityEpoch()){clear();setListReady(false);setListLoading(false);setError(formatError(e));}}finally{if(alive.current&&ticket===lists.current&&epoch===currentIdentityEpoch())setListLoading(false);}}
   async function detail(id:string,quiet=false){
     const ticket=++reads.current,epoch=currentIdentityEpoch();const current=()=>alive.current&&ticket===reads.current&&epoch===currentIdentityEpoch();
     detailRequest.current?.abort();
@@ -88,9 +93,9 @@ export default function Runs({onNavigate}:{onNavigate?:(page:string)=>unknown}={
   return <>
     <PageTitle eyebrow="RUNS & REPORTS"
       title={selected ? '运行详情' : scope ? scopeName + '运行记录' : menuLabels.runs}
-      description={scope ? assetName || scope.id : ''}
+      description={scope ? assetName || selected?.source_asset?.name || runs.find(run => run.source_asset?.name)?.source_asset.name || scope.id : ''}
       action={<Space wrap>
-        {selected && <a href={runHref(scope)}>返回运行列表</a>}
+        {selected && <a href={runHref(scope, undefined, listPage, runFilters(location.search))}>返回运行列表</a>}
         {scope ? <a href={runHref()}>全部运行</a> : !selected && <RunRetentionSummary/>}
         <Button disabled={Boolean(controlBusy)} icon={<ReloadOutlined/>} onClick={() => {
           if (selected) void detail(selected.id);
@@ -101,36 +106,25 @@ export default function Runs({onNavigate}:{onNavigate?:(page:string)=>unknown}={
     />
     <ErrorBanner error={error}/>
     {!selected && <section className="panel">
-      <div className="panel-heading"><h2>运行记录</h2><small>{listLoading ? '正在读取' : listReady ? `${runs.length} 次运行` : '记录未能读取'}</small></div>
-      <Table rowKey="id" size="middle" dataSource={runs} loading={listLoading || loading}
-        locale={{emptyText: listReady ? '暂无运行记录' : '记录尚未加载，请点击刷新记录'}}
-        pagination={{pageSize: 6}}
-        columns={[
-          {title: '运行编号', dataIndex: 'id', render: (id, run) => <div>
-            <Button type="link" style={{padding: 0}} disabled={run.metadata_only === true} onClick={() => {
-              if (scope) window.location.assign(runHref(scope, run.id));
-              else void detail(run.id);
-            }}>{id}</Button>
-            {run.metadata_only && <Tag>仅状态 · 内容权限已变化</Tag>}
-          </div>},
-          {title: '状态', dataIndex: 'status', render: value => <Status value={value}/>},
-          {title: '模式', dataIndex: 'mode', render: value => <Tag>{value === 'demo' ? '流程执行' : '真实模型'}</Tag>},
-          {title: '开始时间', dataIndex: 'created_at', render: time},
-          {title: '报告', dataIndex: 'artifact_ids', render: value => `${value?.length || 0} 份`},
-        ]}
-      />
+      <div className="panel-heading yai-run-count"><h2>运行列表</h2><small>{listLoading ? '正在读取' : listReady ? `${runs.length} 次运行` : '记录未能读取'}</small></div>
+      <RunDirectory runs={runs} scope={scope} assetName={assetName}
+        loading={listLoading || loading} ready={listReady}/>
     </section>}
     {selected && <>
       <div className="run-summary" style={{flexWrap: 'wrap', overflowWrap: 'anywhere'}}>
         {selected.status === 'waiting_approval' && selected.capabilities?.can_resume === true
           ? <Tag color="blue">审批已通过，待继续</Tag> : <Status value={selected.status}/>}
-        {selected.workflow_snapshot?.name && <strong>{selected.workflow_snapshot.name}</strong>}
+        {selected.source_asset?.name
+          ? <strong>{selected.source_asset.kind === 'agent' ? '智能体' : '工作流'} · {selected.source_asset.name}</strong>
+          : selected.workflow_snapshot?.name && <strong>{selected.workflow_snapshot.name}</strong>}
         <span>{time(selected.created_at)}</span><code>{selected.id}</code>
         {selected.capabilities?.can_resume === true && <Button type="primary" disabled={Boolean(controlBusy)}
           loading={controlBusy === 'resume'} onClick={() => void act('resume')}>继续此运行</Button>}
         {selected.capabilities?.can_cancel === true && <Button danger size="small" disabled={Boolean(controlBusy)}
           loading={controlBusy === 'cancel'} icon={<StopOutlined/>} onClick={() => void act('cancel')}>取消运行</Button>}
       </div>
+      <RunCanvas key={selected.id} run={selected} events={events}/>
+
       {selected.status === 'waiting_approval' && <Alert type="info" showIcon
         message={selected.capabilities?.can_resume === true ? '审批已通过，可以继续运行。' : '等待审批人在「待我审批」处理。'}/>}
       {selected.error && <ErrorBanner error={formatError({

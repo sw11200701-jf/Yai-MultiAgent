@@ -239,8 +239,16 @@ async def update_original(workspace_id: str, document_id: str, request: Request,
 
 
 @runtime.post(DOC + '/parse', summary='按长度或自然段解析当前原件，生成草稿')
-async def parse(workspace_id: str, document_id: str, body: ParseRequest, request: Request, session=Depends(get_session)):
+async def parse(workspace_id: str, document_id: str, body: ParseRequest, request: Request,
+                reuse_draft: bool = False, session=Depends(get_session)):
     current = context(request, session, workspace_id)
+    if reuse_draft:
+        write_lock(session)
+        root = s.entry('knowledge_document', document_id, current, session, write=True)
+        s.require_full_document_maintenance(root, current, session)
+        if version_id := root.get('draft_version_id'):
+            version = s.checked_version(version_id, root, current, session)
+            return {'id': version['id'], 'source_sha256': version['source_sha256']}
     return await s.parse_document(document_id=document_id, context=current, session=session, **body.model_dump())
 
 

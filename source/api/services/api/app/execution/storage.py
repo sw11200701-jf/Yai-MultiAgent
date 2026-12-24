@@ -1,11 +1,12 @@
 """JSON state ACL, fenced leases and durable per-step intent/result ledger."""
 import hashlib
 import json
+import os
 import time
 import asyncio
 from pathlib import Path
 from copy import deepcopy
-from sqlalchemy import select, update, or_
+from sqlalchemy import select, update, or_, func
 from app.db import SessionLocal, Resource, utc_now
 from app.auth_models import RunAuthorization, User, AuthSession
 from app.auth import context_for, validate_context
@@ -189,7 +190,39 @@ def read_blob(session, run_id, state):
     return adjust_deadlines(snapshot, clock[1]) if clock and clock[0] == run_id else snapshot
 
 
-LEASE_SECONDS = 20
+LEASE_SECONDS = int(os.getenv("YAI_EXECUTION_LEASE_SECONDS", "20"))
+if not 20 <= LEASE_SECONDS <= 120:
+    raise ValueError("YAI_EXECUTION_LEASE_SECONDS must be between 20 and 120")
+
+
+def lease_clock(session):
+    # SQLite may wait for another writer. Evaluate the time inside the UPDATE
+    # so that time spent waiting cannot revive an expired lease.
+    if session.get_bind().dialect.name == "sqlite":
+        return (func.julianday("now") - 2440587.5) * 86400
+    if session.get_bind().dialect.name == "postgresql":
+        return func.extract("epoch", func.clock_timestamp())
+    return time.time()
+
+
+def renew_owned_lease(session, run_id, owner, seconds):
+    now = lease_clock(session)
+    result = session.execute(update(ExecutionRun).where(
+        ExecutionRun.run_id == run_id, ExecutionRun.lease_owner == owner,
+        ExecutionRun.lease_until >= now).values(lease_until=now + seconds)
+        .execution_options(synchronize_session=False))
+    return result.rowcount == 1
+
+
+def check_current_lease(session, binding, owner):
+    # Authorization can outlast the earlier snapshot, even with a healthy pulse.
+    # Read just the fence fields and leave pending step/accounting fields intact.
+    with session.no_autoflush:
+        current = session.execute(select(ExecutionRun.lease_owner, ExecutionRun.lease_until,
+            ExecutionRun.generation).where(ExecutionRun.run_id == binding.run_id)).one_or_none()
+    if (current is None or current.lease_owner != owner or current.generation != binding.generation
+            or current.lease_until < time.time()):
+        raise AppError("LEASE_LOST", "运行执行租约已失效", 409)
 
 
 def check_active_run(session, run_id):
@@ -206,16 +239,17 @@ def claim(run_id, owner):
     from app.execution.retained_intents import deny_execution
     deny_execution(run_id)
     with SessionLocal() as session:
-        result = session.execute(update(ExecutionRun).where(ExecutionRun.run_id==run_id, or_(ExecutionRun.lease_until < time.time(), ExecutionRun.lease_owner==owner)).values(lease_owner=owner, lease_until=time.time()+LEASE_SECONDS, generation=ExecutionRun.generation+1))
+        now = lease_clock(session)
+        result = session.execute(update(ExecutionRun).where(ExecutionRun.run_id==run_id, or_(ExecutionRun.lease_until < now, ExecutionRun.lease_owner==owner)).values(lease_owner=owner, lease_until=now+LEASE_SECONDS, generation=ExecutionRun.generation+1).execution_options(synchronize_session=False))
         session.commit()
         return result.rowcount == 1
 
 
 def heartbeat(run_id, owner):
     with SessionLocal() as session:
-        result = session.execute(update(ExecutionRun).where(ExecutionRun.run_id==run_id, ExecutionRun.lease_owner==owner, ExecutionRun.lease_until>=time.time()).values(lease_until=time.time()+LEASE_SECONDS))
+        renewed = renew_owned_lease(session, run_id, owner, LEASE_SECONDS)
         session.commit()
-        return result.rowcount == 1
+        return renewed
 
 
 def release(run_id, owner):
@@ -254,9 +288,8 @@ def commit_product_completion(bridge,state):
         if previous:
             if previous['state_ref']!=state['state_ref']:raise AppError('STEP_INPUT_CHANGED','流程最终输入与提交凭据不符',409)
             return previous
-        fenced=session.execute(update(ExecutionRun).where(ExecutionRun.run_id==run['id'],
-            ExecutionRun.lease_owner==bridge.lease_owner,ExecutionRun.lease_until>=now).values(lease_until=now+LEASE_SECONDS))
-        if fenced.rowcount!=1:raise AppError('LEASE_LOST','最终提交租约已失效',409)
+        if not renew_owned_lease(session, run['id'], bridge.lease_owner, LEASE_SECONDS):
+            raise AppError('LEASE_LOST','最终提交租约已失效',409)
         identifier=hashlib.sha256((run['id']+':'+binding.dsl_hash+':'+COMPLETION_KEY).encode()).hexdigest()
         session.add(ExecutionStep(execution_id=identifier,run_id=run['id'],node_key=COMPLETION_KEY,
             input_ref=state['state_ref'],result_ref=state['state_ref'],side_effect=False,status='succeeded',
@@ -272,9 +305,8 @@ class DurableBridge:
 
     def _check(self, session):
         context, binding, run = authorize(session, self.run_id)
-        if binding.lease_owner != self.lease_owner or binding.lease_until < time.time():
-            raise AppError("LEASE_LOST", "运行执行租约已失效", 409)
         check_active_run(session, self.run_id)
+        check_current_lease(session, binding, self.lease_owner)
         return context, binding, run
 
     def read(self, state):
@@ -397,8 +429,8 @@ class DurableBridge:
                 self._check(session)  # cancellation/revocation fences result commit
                 if not isinstance(result, dict): raise AppError("INVALID_EXECUTION_STATE", "执行节点必须返回JSON状态", 422)
                 result["budget"] = snapshot["budget"]  # child cannot reset limits
-                fenced = session.execute(update(ExecutionRun).where(ExecutionRun.run_id==self.run_id, ExecutionRun.lease_owner==self.lease_owner, ExecutionRun.lease_until>=time.time()).values(lease_until=time.time()+LEASE_SECONDS))
-                if fenced.rowcount != 1: raise AppError("LEASE_LOST", "执行结果提交租约已失效", 409)
+                if not renew_owned_lease(session, self.run_id, self.lease_owner, LEASE_SECONDS):
+                    raise AppError("LEASE_LOST", "执行结果提交租约已失效", 409)
                 # Bind actual Agent-produced sources before exposing cached messages
                 # to a later model/tool node. Existing run guards enforce revocation.
                 from app.data_access import record_derivation
@@ -424,11 +456,7 @@ class DurableBridge:
                 if side_effect and (connection_failed or is_observed_model_failure(exc, effect)):
                     # Only fenced bookkeeping for this exact issued failure may commit.
                     session.rollback()
-                    now = time.time()
-                    fenced = session.execute(update(ExecutionRun).where(
-                        ExecutionRun.run_id == self.run_id, ExecutionRun.lease_owner == self.lease_owner,
-                        ExecutionRun.lease_until >= now).values(lease_until=now + LEASE_SECONDS))
-                    if fenced.rowcount == 1:
+                    if renew_owned_lease(session, self.run_id, self.lease_owner, LEASE_SECONDS):
                         kind = "proven_model_connection_failure" if connection_failed else "observed_model_failure"
                         failure = {"kind": kind, "execution_id": execution_id,
                                    "error": exc.as_dict(), "http_status": exc.status_code, "replay_allowed": False}

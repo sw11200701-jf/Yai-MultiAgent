@@ -457,6 +457,24 @@ test('late resume response cannot restore a previous account output', async () =
     assert(!h.content().includes('previous-account-output')); assert.equal(h.buttons('继续运行').length, 0);
   } finally { await h.dispose(); }
 });
+test('studio follows several pages of a long workflow without a gap warning or another execution', async () => {
+  const events = Array.from({length:293},(_,i)=>({run_id:'run-1',sequence:i+1,type:'execution.step_started'}));
+  Object.assign(events[292],{type:'node.completed',node_id:'answer',status:'succeeded'});
+  const h=await harness({eventPages:[
+    {items:events.slice(0,100),last_sequence:100,has_more:true},
+    {items:events.slice(100,154),last_sequence:154,has_more:true},
+    {items:events.slice(154,254),last_sequence:254,has_more:true},
+    {items:events.slice(254),last_sequence:293,has_more:false}
+  ]});
+  try {
+    await h.click('▷ 测试运行');
+    await h.complete('run-1',{id:'run-1',status:'succeeded',engine:{name:'langgraph'},last_sequence:293,outputs:{text:'verified-293'}});
+    assert.deepEqual(h.calls.filter(call=>call[0]==='events').map(call=>call[2]),[0,100,154,254]);
+    assert(h.content().includes('verified-293')); assert(!h.content().includes('读取失败'));
+    assert.equal(h.tree.root.findByType('flow-surface').props.nodes.find(n=>n.id==='answer').data.runStatus,'succeeded');
+    assert.equal(h.calls.filter(call=>['run','resume','cancel'].includes(call[0])).length,1);
+  } finally { await h.dispose(); }
+});
 test('a durable event sequence gap rereads the complete safe snapshot and history without applying effects', async () => {
   const events = [{ run_id: 'run-1', sequence: 1, type: 'run.started', status: 'running' }, { run_id: 'run-1', sequence: 2, type: 'node.started', node_id: 'answer', status: 'running' }, { run_id: 'run-1', sequence: 3, type: 'node.completed', node_id: 'answer', status: 'succeeded' }];
   const h = await harness({ eventPages: [{ items: events.slice(0, 1), last_sequence: 1, has_more: false }, { items: events.slice(2), last_sequence: 3, has_more: false }, { items: events, last_sequence: 3, has_more: false }] });

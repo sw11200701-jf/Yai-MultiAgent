@@ -27,11 +27,32 @@ export function eventBelongsToNode(event: StudioEvent, id: string) {
 export function appendEventPage(previous: StudioEvent[], page: RunEventPage, runId: string, after: number) {
   const items = orderedRunEvents(page.items, runId).filter(event => event.sequence > after);
   let expected = after + 1;
-  let gap = page.has_more === true;
+  let gap = false;
   items.forEach(event => { if (event.sequence !== expected) gap = true; expected = event.sequence + 1; });
   const last = Number.isSafeInteger(page.last_sequence) ? page.last_sequence! : expected - 1;
-  if (last !== expected - 1 || last < after) gap = true;
+  if (last !== expected - 1 || last < after || (page.has_more && last === after)) gap = true;
   return { items: orderedRunEvents([...previous, ...items], runId), after: last, gap };
+}
+
+/** The server paginates both by count and byte size. Never commit a partial page chain. */
+export async function readRunEventPages(
+  runId: string, previous: StudioEvent[], after: number,
+  read: (cursor: number) => Promise<RunEventPage>, current: () => boolean,
+) {
+  const fresh: StudioEvent[] = [];
+  for (let count = 0; count < 512 && current(); count++) {
+    const raw = await read(after);
+    if (!current()) return null;
+    if (!Array.isArray(raw.items) || raw.items.some(e => e.run_id && e.run_id !== runId))
+      throw new Error('运行事件标识不一致，请重新读取');
+    const page = appendEventPage([], raw, runId, after);
+    if (page.gap) return { items: previous, after, gap: true };
+    fresh.push(...page.items);
+    after = page.after;
+    if (!raw.has_more) return { items: previous.concat(fresh), after, gap: false };
+  }
+  if (!current()) return null;
+  throw new Error('本次事件超过显示上限，请在运行记录中查看');
 }
 
 /** One authoritative event snapshot. Never append output or artifacts from replayed events. */

@@ -1,6 +1,7 @@
 """Discover and use resources as the current caller through the product policies."""
 import asyncio
 import json
+import re
 from decimal import Decimal
 from typing import Literal
 
@@ -55,7 +56,79 @@ ARGUMENTS = {
 }
 
 
-def authorized_agents(session, context):
+class TableBindings:
+    """Keep table identities and versions separate from document citations.
+
+    A binding is only a hint from a successful read in this turn. Every
+    operation still goes through published_target and the caller's ACL.
+    """
+    def __init__(self, message):
+        self.kinds = {}
+        self.schemas = {}
+        self.whole = bool(re.search(r"不(?:做|用|要|加|需要)?(?:任何)?筛选|不(?:做|要)?过滤|不设筛选|无筛选|without filters", message, re.I))
+
+    def observe(self, tool, args, value):
+        if tool == "find_resources" and args["kind"] in {"dataset", "table"}:
+            for row in value["items"]:
+                self.kinds.setdefault(row["id"], set()).add(args["kind"])
+        if tool == "inspect_table":
+            self.schemas[(args["kind"], args["id"])] = (value["version_id"], {f["name"] for f in value["fields"]})
+
+    def bind(self, tool, args):
+        if tool not in {"inspect_table", "query_table"}:
+            return args
+        key = args.get("id")
+        if not isinstance(key, str) or not isinstance(args.get("kind"), str):
+            raise AppError("TABLE_INPUT_INVALID", "请用查表结果中的 kind 和 id 指定表格。")
+        kinds = self.kinds.get(key, set())
+        if len(kinds) == 1 and args["kind"] in {"table", "dataset"}:
+            args = {**args, "kind": next(iter(kinds))}
+        schema = self.schemas.get((args["kind"], key))
+        if schema:
+            if args.get("version_id") not in (None, schema[0]):
+                raise AppError("TABLE_INPUT_INVALID", "表版本与本轮查到的字段版本不一致。请核对所选表格。")
+            args = {**args, "version_id": schema[0]}
+        if tool == "query_table":
+            try:
+                query = Query.model_validate(args).query
+            except ValidationError:
+                raise AppError("TABLE_INPUT_INVALID", "查询结构无效，请使用字段原名和结构化查询。") from None
+            if self.whole and query.filters:
+                raise AppError("TABLE_INPUT_INVALID", "本次明确要求不筛选，不能添加额外筛选条件。")
+            if schema:
+                used = set(query.select or ()) | set(query.group_by)
+                used.update(c.field for c in query.filters)
+                used.update(c.field for c in query.aggregates if c.field)
+                if not used.issubset(schema[1]):
+                    raise AppError("TABLE_INPUT_INVALID", "所选字段与本轮可用字段不符，请使用 inspect_table 返回的字段原名。")
+        return args
+
+
+def project_answer(receipt, run):
+    """Only the admitted run can supply the user's business answer and ID."""
+    if run["id"] != receipt["run_id"]:
+        raise AppError("HARNESS_SCOPE_CHANGED", "本次运行回执不匹配，已停止显示结果。", 409)
+    status = run["status"]
+    if status == "succeeded":
+        outputs = run.get("outputs") or {}
+        result = outputs.get("text") if isinstance(outputs, dict) else None
+        if not isinstance(result, str) or not result.strip():
+            result = json.dumps(outputs, ensure_ascii=False, indent=2) if outputs else "本次运行没有返回可显示的内容。"
+        if len(result) > 11000:
+            result = result[:11000] + "\n…请在本次运行中查看完整结果。"
+        return result.strip()
+    if status in {"queued", "running", "resuming"}:
+        note = "运行仍在进行，请通过本次运行查看进度。"
+    elif status == "outcome_unknown":
+        note = "本次运行未完成确认，结果待核实。请先查询原运行，不要重复提交。"
+    elif status in {"paused", "waiting_approval"}:
+        note = "本次运行未完成，正在等待人工处理。"
+    else:
+        note = "本次运行未完成，请在本次运行中查看具体原因。"
+    return f"{note}\n运行编号 {run['id']}"
+
+
+def authorized_agents(session, context, *, text_graph_check=None):
     if "resources.execute" not in context.permissions:
         return []
     allowed = {item["id"]: item for item in directory(session, context, "agent")
@@ -82,6 +155,13 @@ def authorized_agents(session, context):
                 model_id = config.get("model_config_id")
                 if not model_id or not model_status(context=context, session=session, config_id=model_id)["configured"]:
                     continue
+            if text_graph_check is not None:
+                # Automatic matching must not turn a text task into an external
+                # action. Explicit agent invocation retains its existing rules.
+                if (config.get("bindings") or config.get("document_tools")
+                        or (config.get("input_schema") or {}).get("required")
+                        or (workflow and not text_graph_check(snapshot))):
+                    accepts_text = False
             for binding in config.get("bindings", []):
                 require_execute(session, context, "plugin_version", binding["plugin_version_id"])
         except AppError as error:
@@ -155,7 +235,8 @@ def find(args, context, session):
         selected = visible
     page = selected[args.offset:args.offset + 12]
     return {
-        "items": page if args.kind == "agent" else [{"id": item["id"], "name": str(item["name"])[:160]} for item in page],
+        "items": page if args.kind == "agent" else [
+            {"id": item["id"], "name": str(item["name"])[:160], "kind": args.kind} for item in page],
         "next_offset": args.offset + len(page) if args.offset + len(page) < len(selected) else None,
     }
 
@@ -223,13 +304,21 @@ def read_agent_run(session, context, run_id):
     if authorization is None or (authorization.user_id, authorization.session_id) != (context.operator_id, context.session_id):
         knowledge.missing()
     run = get_resource(session, "run", run_id, context)
-    require_execute(session, context, "agent", run["request"]["agent_id"])
+    request = run["request"]
+    agent = request.get("agent_id") or request.get("draft_agent_id")
+    workflow = request.get("workflow_id") or (request.get("workflow") or {}).get("id")
+    if not agent and not workflow:
+        knowledge.missing()
+    if agent:
+        require_execute(session, context, "agent", agent)
+    if workflow:
+        require_execute(session, context, "workflow", workflow)
     return project_run(session, context, run)
 
 
 async def agent_result(value, binding):
     run_id = value["run_id"]
-    deadline = asyncio.get_running_loop().time() + 35
+    deadline = asyncio.get_running_loop().time() + 135
     while True:
         with SessionLocal() as session:
             context = binding.resolve(session)
@@ -237,8 +326,8 @@ async def agent_result(value, binding):
             status = run["status"]
             if status == "succeeded":
                 output = json.dumps(run.get("outputs", {}), ensure_ascii=False)
-                return {"run_id": run_id, "status": status, "output_excerpt": output[:6000]}
+                return {**value, "status": status, "output_excerpt": output[:6000]}
             if status not in {"queued", "running", "resuming"} or asyncio.get_running_loop().time() >= deadline:
-                return {"run_id": run_id, "status": status}
-        await asyncio.sleep(.25)
+                return {**value, "status": status}
+        await asyncio.sleep(.5)
 

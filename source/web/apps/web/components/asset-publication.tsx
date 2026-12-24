@@ -78,7 +78,7 @@ export function PublicationDialog({kind, value, onClose, onPublish}: {
   return <Modal open title={kind === 'agent' ? '发布智能体' : '发布工作流'} centered okText="确认发布" cancelText="取消"
     confirmLoading={busy} cancelButtonProps={{disabled:busy}} closable={!busy} keyboard={!busy} maskClosable={false}
     onCancel={onClose} onOk={submit} okButtonProps={{disabled:partial && (loading || !directory || !(userIds.length || roleIds.length))}}>
-    <p>发布会保存当前版本。工作台只运行已发布内容。</p>
+    <p>试跑不会自动发布。请核对使用范围，点击「确认发布」后才会保存为发布版本。</p>
     <Radio.Group aria-label="公开范围" value={visibility} disabled={busy} onChange={event => setVisibility(event.target.value)}>
       <Space direction="vertical">
         <Radio value="public">空间公开 · 当前空间成员可使用</Radio>

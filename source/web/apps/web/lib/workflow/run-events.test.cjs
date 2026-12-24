@@ -7,6 +7,30 @@ const source = ts.transpileModule(fs.readFileSync(`${__dirname}/run-events.ts`, 
 const sandbox = { exports: {} }; vm.runInNewContext(source, sandbox);
 const { orderedRunEvents, eventNodeStates, topLevelProgress, isPendingRun, runPollDelay, canRunAction, eventBelongsToNode, appendEventPage } = sandbox.exports;
 const plain = value => JSON.parse(JSON.stringify(value));
+const readPages = sandbox.exports.readRunEventPages;
+const row = sequence => ({ run_id:'first', sequence, type:'node.completed' });
+test('studio reads all pages even when byte-sized, and advances past replay without duplicating events', async () => {
+  const original = [row(1), row(2)], cursors = [];
+  const output = await readPages('first', original, 2, async n => {
+    cursors.push(n);
+    const end = n === 2 ? 3 : Math.min(n + 100, 232);
+    return {items: Array.from({length: end-n+1}, (_,i) => row(n+i)), last_sequence:end, has_more:end < 232};
+  }, () => true);
+  assert.deepEqual(cursors,[2,3,103,203]);
+  assert.equal(original.length,2); assert.equal(output.items.length,232);
+  assert.equal(output.gap,false); assert.equal(output.after,232);
+  assert.deepEqual(plain(output.items.map(e=>e.sequence)),Array.from({length:232},(_,i)=>i+1));
+});
+test('wrong run, late navigation, stalled cursor and actual gaps cannot paint partial results', async () => {
+  let valid=true;
+  const late=await readPages('first', [], 0, async () => {valid=false;return {items:[row(1)]};},()=>valid);
+  assert.equal(late,null);
+  await assert.rejects(readPages('first', [], 0, async () => ({items:[{...row(1),run_id:'other'}]}),()=>true),/标识/);
+  for(const last of [{items:[],last_sequence:1,has_more:true},{items:[row(3)]},{items:[row(2)],last_sequence:4}]){
+    const bad=await readPages('first',[],0,async n=>n===0?{items:[row(1)],last_sequence:1,has_more:true}:last,()=>true);
+    assert.equal(bad.gap,true);assert.equal(bad.items.length,0);
+  }
+});
 test('legacy event replay sorts immutable sequence and keeps one row per event without mutating outputs', () => {
   const completed = { run_id: 'run-one', sequence: 4, type: 'node.completed', node_id: 'output', status: 'succeeded', data: { artifact_ids: ['artifact-fixed'], text: 'one output' } };
   const original = [{ sequence: 2, type: 'node.started', node_id: 'output', status: 'running' }, completed, { ...completed }, { sequence: 1, type: 'run.started', status: 'running' }];

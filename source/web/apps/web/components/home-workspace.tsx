@@ -74,16 +74,15 @@ function Conversation({user,permissionsChecking,onNavigate}:{user:Json;permissio
    {page:'data',label:'数据中心',icon:<DatabaseOutlined/>},
    {page:'agents',label:'AI 工作室',icon:<RobotOutlined/>},
  ].filter(({page})=>can(page));
- return <>
+ return <div className="home-stack">
   <section className="home-hero conversation-hero">
-    <span className="conversation-orbit" aria-hidden="true"><span/></span>
     <div className="conversation-heading">
-      <div><h1>有什么可以帮你？</h1><p>选择智能体或已发布工作流，开始处理你的任务。</p></div>
-      {can('runs')&&<Button icon={<HistoryOutlined/>} onClick={()=>onNavigate('runs')}>对话记录</Button>}
+      <div><h1>有什么可以帮你？</h1><p>说说你想完成的事，主智能体会帮你查资料、分析数据或调用项目。</p></div>
+      {can('runs')&&<Button icon={<HistoryOutlined/>} onClick={()=>onNavigate('runs')}>运行记录</Button>}
     </div>
     <ErrorBanner error={error}/>
-    {choices}
-    <div hidden={agentId!==MAIN_AGENT}><MultiagentChat/></div>
+    <div hidden={agentId!==MAIN_AGENT}><MultiagentChat options={choices} canConfigure={can('extensions')}/></div>
+    {agentId!==MAIN_AGENT&&choices}
     {agentId!==MAIN_AGENT&&<>
       {loading&&<Skeleton active paragraph={{rows:2}}/>}
       {inputSchema?.properties&&Object.keys(inputSchema.properties).length>0&&<details open><summary>工作流参数</summary><Space wrap>{Object.entries(inputSchema.properties).map(([name,raw])=>{const field=raw as Json;return <label key={name}>{field.title||name}{inputSchema.required?.includes(name)?' *':''}<ParameterValue schema={field} value={inputs[name]} disabled={busy||!!run&&['queued','running'].includes(run.status)} onChange={value=>setInputs(previous=>({...previous,[name]:value}))}/></label>;})}</Space></details>}
@@ -92,8 +91,8 @@ function Conversation({user,permissionsChecking,onNavigate}:{user:Json;permissio
     </>}
   </section>
   {!run&&shortcuts.length>0&&<section className="panel conversation-shortcuts">
-    <h2>常用入口</h2>{shortcuts.map(({page,label,icon})=><Button key={page} icon={icon} onClick={()=>onNavigate(page)}>{label}</Button>)}
+    <h2>快速打开</h2>{shortcuts.map(({page,label,icon})=><Button key={page} icon={icon} onClick={()=>onNavigate(page)}>{label}</Button>)}
   </section>}
   {agentId!==MAIN_AGENT&&run&&<section className="panel">{lastAttempt&&<div className="chat-sent-message"><p>{lastAttempt.message.text||({image:'图片消息',audio:'语音消息',file:'文件消息',mixed:'附件消息'} as Json)[lastAttempt.message.type]}</p>{lastAttempt.message.attachments.map(a=><Tag key={a.id}>{a.filename}</Tag>)}</div>}<div className="panel-heading"><h2>回答</h2><Space><Status value={run.status}/>{can('runs')&&<Button size="small" onClick={()=>onNavigate('runs')}>查看记录</Button>}</Space></div>{run.error?<Alert type="error" message={errorMessage(run.error)}/>:run.status==='succeeded'?<>{run.presentations?.length?<PresentationResult items={run.presentations}/>:<p className="chat-answer" style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{typeof run.outputs?.result?.text==='string'?run.outputs.result.text:typeof run.outputs?.answer==='string'?run.outputs.answer:typeof run.outputs?.text==='string'?run.outputs.text:''}</p>}{!run.presentations?.length&&![run.outputs?.result?.text,run.outputs?.answer,run.outputs?.text].some(value=>typeof value==='string')&&<JsonView value={run.outputs||{}}/>}{dataset&&<details><summary>结果数据</summary><JsonView value={dataset}/></details>}<Artifacts items={artifacts} onError={setError}/></>:<p className="subtle">任务已提交，等待真实执行结果…</p>}</section>}
- </>;
+ </div>;
 }

@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+import os
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -53,6 +54,24 @@ def update_status(session, context, run, status, event_type, error=None, data=No
     session.commit()
 
 
+def initial_run_timeout(session, context, run, limits):
+    ordinary = min(limits.get("timeout_seconds", 120), settings.run_timeout_seconds)
+    selected = os.getenv("YAI_EXTENDED_TIMEOUT_PUBLICATION_ID")
+    if (not selected or context.principal_type != "platform" or
+            (run.get("request", {}).get("platform_publication") or {}).get("id") != selected):
+        return ordinary
+    # A deployment operator can opt one pinned publication into its published
+    # wall-clock budget. The workflow editor and API caller cannot set this cap.
+    from app.platform_publications import authorized_publication
+    release = authorized_publication(session, context, selected)
+    if release["bundle_sha256"] != run["request"]["platform_publication"]["sha256"]:
+        raise AppError("PUBLICATION_CHANGED", "运行发布身份不匹配", 409)
+    cap = int(os.environ["YAI_EXTENDED_TIMEOUT_MAX_SECONDS"])
+    if not 1 <= cap <= 600:
+        raise AppError("INVALID_TIMEOUT_POLICY", "发布运行时限配置无效", 500)
+    return min(cap, release["bundle"]["runtime_policy"]["timeout_seconds"])
+
+
 async def execute(run_id):
     from app.execution.retained_intents import deny_execution
     deny_execution(run_id)
@@ -73,7 +92,7 @@ async def execute(run_id):
             workflow = WorkflowDefinition.model_validate(run["workflow_snapshot"])
             if binding.state_ref is None:
                 limits=run.get("test_limits",workflow.limits)
-                timeout = min(limits.get("timeout_seconds", 120), settings.run_timeout_seconds)
+                timeout = initial_run_timeout(session, context, run, limits)
                 from app.execution.document_job_budget import runtime_timeout
                 timeout,document_time=runtime_timeout(run=run,session=session,context=context,ordinary_seconds=timeout,
                     document_ceiling_seconds=settings.document_job_timeout_max_seconds)

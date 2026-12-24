@@ -6,7 +6,6 @@ boundaries. No proof survives the batch, task, session or an awaited effect.
 """
 from contextlib import contextmanager
 from contextvars import ContextVar
-import time
 from app.errors import AppError
 
 
@@ -14,12 +13,11 @@ def install(read_step, *, run_id, lease_owner, load_plan):
     active = ContextVar('semantic_receipt_batch', default=None)
 
     def gate(session, context):
-        from app.execution.storage import authorize, check_active_run
+        from app.execution.storage import authorize, check_active_run, check_current_lease
         _, binding, run = authorize(session, run_id, context)
         check_active_run(session, run_id)
-        if binding.lease_owner != lease_owner or binding.lease_until < time.time():
-            raise AppError('LEASE_LOST', '文档任务租约失效', 409)
         wrapper = load_plan(session, context, run)
+        check_current_lease(session, binding, lease_owner)
         return binding, run, wrapper
 
     def stamp(value):

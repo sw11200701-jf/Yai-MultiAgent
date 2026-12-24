@@ -144,6 +144,9 @@ def _resource_query(session, kind, resource_id, context, access="read"):
     from app.resource_policy import expression
     subject=validate_context(context,session)
     q = select(Resource).where(Resource.kind == kind, Resource.tenant_id == context.tenant_id, Resource.workspace_id == context.workspace_id)
+    from app.resource_policy import KINDS, interactive_admin
+    if kind in KINDS and interactive_admin(context,subject):
+        return q.where(Resource.resource_id == resource_id) if resource_id is not None else q
     if not (context.principal_type=='platform' and kind in {'run','dataset','artifact','report_result','agent_version','model_configuration','model_provider'}):
         q=q.where(expression(session,subject,kind,access))
     elif kind=='agent_version':
@@ -221,7 +224,7 @@ def save_resource(session: Session, kind: str, resource_id: str, payload: dict, 
         bind_resource(session,row,context)
     return payload
 
-def get_resource(session: Session, kind: str, resource_id: str, context: BusinessContext, access="read", *, include_archived=False):
+def get_resource(session: Session, kind: str, resource_id: str, context: BusinessContext, access="read", *, include_archived=False, publication_result=False):
     from app.auth import validate_context
     validate_context(context,session)
     if not isinstance(resource_id,str) or not resource_id or len(resource_id)>160:
@@ -245,7 +248,7 @@ def get_resource(session: Session, kind: str, resource_id: str, context: Busines
         if not resource_granted(session,row,context,"use"):raise AppError("NOT_FOUND","资源不存在或无权访问",404)
     if kind in ("run","dataset","artifact","attachment"):
         from app.data_access import require_derivation_access
-        require_derivation_access(session=session,context=context,kind=kind,resource_id=resource_id,completed_read=(access=="read"))
+        require_derivation_access(session=session,context=context,kind=kind,resource_id=resource_id,completed_read=(access=="read"),publication_result=publication_result)
     from app.asset_publication import view_payload
     return view_payload(session,context,row,json.loads(row.payload))
 

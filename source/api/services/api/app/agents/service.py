@@ -90,6 +90,8 @@ def publish_agent(*, agent_id, context, session, audience=None):
     get_resource(session, "agent", agent_id, context, access="write")
     row = sharing.asset_row(session, "agent", agent_id, context.tenant_id, context.workspace_id)
     current = sharing.state(session, row)
+    if audience is None and not current and sharing.private_draft(session, row):
+        audience = sharing.Audience(visibility="private")
     if audience is None and current:
         audience = sharing.Audience.model_validate({key: current[key] for key in ("visibility", "user_ids", "role_ids")} |
             {"expected_revision": current["revision"]})

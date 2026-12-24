@@ -2,6 +2,7 @@
 from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+from unittest.mock import patch
 import os
 import time
 
@@ -30,7 +31,8 @@ def token(client, raw):
 
 def human_publish(owner):
     workflow = body(post(owner, '/workflows', WORKFLOW), 201)
-    flow_publication = body(post(owner, f"/platform/assets/workflow/{workflow['id']}/api/publish", {}), 201)
+    flow_publication = body(post(owner, f"/platform/assets/workflow/{workflow['id']}/api/publish",
+        {'auto_configure': True, 'runtime_policy': {'timeout_seconds':480}}), 201)
     agent = body(post(owner, '/agents', {'name': 'Synthetic agent', 'agent_type': 'advanced',
         'main_workflow_id': workflow['id']}), 201)
     version = body(post(owner, f"/agents/{agent['id']}/publish", {}), 201)
@@ -80,7 +82,7 @@ def check():
         user = body(post(owner, '/auth/setup', {'username': 'platform_owner', 'password': 'FixtureOnly!893'}), 201)['user']
         workspace = user['workspace_id']
         root = f'{PREFIX}/spaces/{workspace}'
-        with closing(TestClient(app, base_url=ORIGIN)) as client:
+        with closing(TestClient(app, base_url=ORIGIN)) as client, patch.dict(os.environ):
             wide = token(client, key(owner, workspace, access='write', execute=True, all_resources=True, allow_create=True))
             headers = {'Authorization': f'Bearer {wide}'}
 
@@ -116,6 +118,7 @@ def check():
             assert sorted(result.status_code for result in attempts) == [200, 201]
             assert len({result.json()['id'] for result in attempts}) == 1
             first = call('POST', doc_path + '/parse', json={}).json()['id']
+            assert call('POST', doc_path + '/parse?reuse_draft=true', json={}).json()['id'] == first
             call('POST', doc_path + '/publish', json={'version_id': first})
             old_head = call('GET', doc_path).headers['etag']
             upload('Replacement invoice reimbursement rules.', status=428)
@@ -218,7 +221,10 @@ def check():
             assert not search('invoice reimbursement')
 
             publications = human_publish(owner)
+            check_attachment_history(call, owner, workspace, client)
             check_access_preview(owner, workspace, *publications)
+            os.environ.update(YAI_EXTENDED_TIMEOUT_PUBLICATION_ID=publications[0]['id'],
+                              YAI_EXTENDED_TIMEOUT_MAX_SECONDS='480')
             for index, publication in enumerate(publications):
                 invoke = '/publications/' + publication['id'] + '/invoke'
                 idem = {'Idempotency-Key': f'fixture-call-{index}'}
@@ -234,7 +240,123 @@ def check():
                     time.sleep(.05)
                 assert status['status'] == 'succeeded', status
                 assert status['outputs']['text'] == 'synthetic answer'
+                from app.db import SessionLocal
+                from sqlalchemy import text
+                with SessionLocal() as session:
+                    seconds = session.scalar(text("""SELECT ROUND((julianday(json_extract(b.payload,'$.budget.deadline'))
+                        - julianday(b.created_at))*86400) FROM execution_runs er JOIN execution_blobs b
+                        ON b.id=er.initial_ref AND b.run_id=er.run_id WHERE er.run_id=:rid"""), {'rid':run})
+                    assert abs(seconds - (480 if index==0 else 120)) <= 1, (index,seconds)
     print('PASS published workflow and Agent, knowledge sync, per-item revisions, history, search, XLSX and token isolation')
+
+
+def check_attachment_history(call, owner, workspace, client):
+    from types import SimpleNamespace
+    from sqlalchemy import select
+    from app.data_access import bump_policy_version
+    from app.db import SessionLocal, Resource
+    from app.agents.prompts import validate_output
+    from app.errors import AppError
+    import json
+    from pathlib import Path
+
+    fmt = {'type': 'json_object', 'schema': {'required': ['rows']}}
+    assert validate_output('```json\n{"rows":[]}\n```', fmt) == {'rows': []}
+    for raw, truncated, reason in [('[]', False, 'object_required'), ('{}', False, 'schema_violation'),
+                                   ('{}', True, 'output_limit'), ('{"a":1,"a":2}', False, 'invalid_json'),
+                                   ('{} trailing', False, 'invalid_json')]:
+        try:
+            validate_output(raw, fmt, truncated=truncated)
+        except AppError as exc:
+            assert exc.code == 'OUTPUT_SCHEMA_MISMATCH' and exc.details == {'reason': reason}
+        else:
+            raise AssertionError(reason)
+
+    definition = {**WORKFLOW, 'nodes': [{'id': 'start', 'type': 'trigger_mixed'}, WORKFLOW['nodes'][1]]}
+    flow = body(post(owner, '/workflows', definition), 201)
+    pub = body(post(owner, f"/platform/assets/workflow/{flow['id']}/api/publish", {}), 201)
+    file = call('POST', '/attachments', 201, files={'file': ('offer.txt', b'Synthetic offer', 'text/plain')}).json()
+    run = call('POST', '/publications/'+pub['id']+'/invoke', 202, headers={'Idempotency-Key': 'historical-attachment'},
+               json={'message': {'type': 'mixed', 'text': 'Review', 'attachment_ids': [file['id']]}}).json()
+    path = '/runs/'+run['run_id']
+    for _ in range(150):
+        result = call('GET', path).json()
+        if result['status'] == 'succeeded':
+            break
+        time.sleep(.05)
+    assert result['status'] == 'succeeded', result
+    with SessionLocal() as session:
+        row = session.scalar(select(Resource).where(Resource.resource_id == file['id'], Resource.kind == 'attachment'))
+        original = Path(json.loads(row.payload)['path'])
+        tenant = row.tenant_id
+        bump_policy_version(session, SimpleNamespace(tenant_id=tenant, workspace_id=workspace))
+        session.commit()
+    assert call('GET', path).json() == result
+    check_model_report(call, owner, file['id'], workspace, tenant)
+    other = token(client, key(owner, workspace, access='write', execute=True, all_resources=True, allow_create=True))
+    call('GET', path, 404, headers={'Authorization': 'Bearer '+other})
+    original.write_bytes(b'Synthetic other')
+    call('GET', path, 409)
+
+
+def check_model_report(call, owner, attachment_id, workspace, tenant):
+    """Drive both response paths through the published API and the real HTTP adapter."""
+    import json
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+    from types import SimpleNamespace
+    from app.data_access import bump_policy_version
+    from app.db import SessionLocal
+
+    replies = iter(['[]', '```json\n{"rows":[]}\n```'])
+
+    class Fixture(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers['Content-Length']))
+            data = json.dumps({'choices': [{'message': {'content': next(replies)}, 'finish_reason':'stop'}]}).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    with HTTPServer(('127.0.0.1', 0), Fixture) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            provider = body(post(owner, '/model-providers', {'name':'Report fixture', 'base_url':
+                f'http://127.0.0.1:{server.server_port}/v1', 'auth_type':'none', 'allow_private_network':True}),201)
+            model = body(post(owner, f"/model-providers/{provider['id']}/models", {'name':'Report model',
+                'model_name':'fixture','workspace_use':True,'capabilities':{'json_object':True}}),201)
+            flow = body(post(owner, '/workflows', {**WORKFLOW, 'mode':'model', 'nodes':[
+                {'id':'start','type':'trigger_mixed'}, {'id':'review','type':'llm','inputs':{'prompt':'Return JSON'},
+                 'config':{'model_config_id':model['id'],'model_config_version':model['config_version'],
+                           'context_budget':4096,'model_parameters':{'max_tokens':256},'response_format':{'type':'json_object'}}},
+                {'id':'answer','type':'answer','inputs':{'text':{'$ref':'nodes.review.text'}}}],
+                'edges':[{'source':'start','target':'review'},{'source':'review','target':'answer'}]}),201)
+            pub = body(post(owner, f"/platform/assets/workflow/{flow['id']}/api/publish", {'auto_configure':True}),201)
+            for status in ('failed', 'succeeded'):
+                run = call('POST', '/publications/'+pub['id']+'/invoke', 202, headers={'Idempotency-Key':'model-'+status},
+                           json={'message':{'type':'mixed','text':'Return JSON','attachment_ids':[attachment_id]}}).json()
+                path = '/runs/'+run['run_id']
+                for _ in range(200):
+                    result = call('GET', path).json()
+                    if result['status'] not in ('queued','resuming','running'):
+                        break
+                    time.sleep(.05)
+                assert result['status'] == status, result
+                if status=='failed':
+                    assert result['error']['code']=='OUTPUT_SCHEMA_MISMATCH' and result['error']['reason']=='object_required', result
+                else:
+                    assert json.loads(result['outputs']['text']) == {'rows':[]}
+                with SessionLocal() as session:
+                    bump_policy_version(session, SimpleNamespace(tenant_id=tenant, workspace_id=workspace))
+                    session.commit()
+                assert call('GET', path).json() == result
+        finally:
+            server.shutdown()
 
 
 if __name__ == '__main__':

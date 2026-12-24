@@ -1,0 +1,58 @@
+.receipt {
+  margin: 14px 0;
+  padding: 14px 16px;
+  border: 1px solid rgba(65, 105, 177, .18);
+  border-radius: 14px;
+  background: rgba(232, 241, 255, .48);
+  overflow-wrap: anywhere;
+}
+.heading, .actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.heading { justify-content: space-between; }
+.receipt .heading strong { min-width: 0; }
+.receipt .heading :global(.ant-tag) { margin-inline-end: 0; }
+.receipt p { margin: 6px 0; }
+.actions { margin-top: 10px; }
+.actions a { font-weight: 600; }
+.actions span { color: #586b86; font-size: 13px; }
+.grid {
+  margin: 10px 0 16px;
+  max-width: 100%;
+  overflow: auto;
+  border: 1px solid #dce6f2;
+  border-radius: 12px;
+  white-space: normal;
+}
+.grid table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.7; }
+.grid th, .grid td { padding: 10px 14px; text-align: left; vertical-align: top; min-width: 6em; }
+.grid th { color: #354d71; background: #f2f6fc; font-weight: 600; }
+.grid td { border-top: 1px solid #e5ecf5; color: #203951; background: white; max-width: 30em; }
+.grid :is(th, td):first-child { min-width: 4.7em; }
+.grid tbody tr:hover td { background: #f7faff; }
+.grid:focus-visible { outline: 2px solid #315bc6; outline-offset: 2px; }
+@media (max-width: 760px) {
+  .grid { border: 0; border-radius: 0; overflow: visible; }
+  .grid table, .grid tbody, .grid tr { display: block; }
+  .grid thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .grid tr { padding: 7px 13px; border: 1px solid #dce6f2; border-radius: 12px; background: white; }
+  .grid tr + tr { margin-top: 12px; }
+  .grid td {
+    display: grid;
+    grid-template-columns: minmax(4.2em, 24%) 1fr;
+    gap: 10px;
+    padding: 7px 0;
+    max-width: none;
+    border: 0;
+  }
+  .grid td::before { content: attr(data-label); color: #526681; font-weight: 500; }
+  .grid td:first-child { color: #244fa7; font-weight: 600; }
+  .grid tbody tr:hover td { background: white; }
+}
+@media (max-width: 520px) {
+  .receipt { padding: 12px; }
+  .actions span { width: 100%; }
+}

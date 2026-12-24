@@ -10,6 +10,7 @@ import httpx
 from app.connections.security import approved_address, redact, validate_base_url
 from app.errors import AppError
 from app.secrets import read_secret
+from .prompts import parse_json_reply
 
 
 @dataclass(frozen=True)
@@ -104,22 +105,6 @@ def _response_validation_failure(response, error):
         from app.execution.effects import observed_model_validation_failure
         return observed_model_validation_failure(response._receipt, error)
     return error  # Protocol mocks / pure callers have no observed HTTP proof.
-
-
-def parse_json_reply(text):
-    """Accept JSON or one enclosing JSON fence, never prose/partial JSON repair."""
-    import re
-    if not isinstance(text,str):raise ValueError('JSON text required')
-    value=text.strip().removeprefix('\ufeff').strip()
-    fence=re.fullmatch(r'```(?:json)?\s*([\s\S]*?)\s*```',value,re.IGNORECASE)
-    if fence:value=fence.group(1)
-    def unique(pairs):
-        result={}
-        for key,item in pairs:
-            if key in result:raise ValueError('Duplicate JSON key')
-            result[key]=item
-        return result
-    return json.loads(value,object_pairs_hook=unique,parse_constant=lambda _:(_ for _ in ()).throw(ValueError('Nonfinite JSON')))
 
 
 class OpenAICompatibleAdapter:
@@ -249,6 +234,8 @@ class OpenAICompatibleAdapter:
             raise AppError("CONTEXT_BUDGET_EXCEEDED", "消息/工具Schema与输出预算超过上下文预算（保守估算）", 422,
                            details={"estimated_input_tokens": estimate, "context_budget": budget})
         payload = chat_payload(config, wire_messages, parameters=parameters, response_format=output_format, tools=tools, document_policy=document_policy)
+        from .workflow_reply import prepare_reply, validate_text_reply
+        branches = prepare_reply(config, payload, tools=tools, document_policy=document_policy)
         output = await self._request(payload)
         try:
             message = output["choices"][0]["message"]
@@ -285,8 +272,12 @@ class OpenAICompatibleAdapter:
             if isinstance(finish_reason, str) and finish_reason in {"stop", "length", "tool_calls", "content_filter", "function_call"}:
                 result["finish_reason"] = finish_reason
                 result["completion_truncated"] = finish_reason == "length"
+            if not safe_calls and (not output_format or output_format["type"] == "text"):
+                validate_text_reply(branches, text, finish_reason)
             if not _document_stage_validation and not safe_calls and output_format and output_format["type"] != "text":
-                result["structured_output"] = validate_output(text, output_format)
+                result["structured_output"] = validate_output(text, output_format, truncated=finish_reason == "length")
+                if text.lstrip().startswith(("```", "\ufeff")):
+                    result["text"] = json.dumps(result["structured_output"], ensure_ascii=False, allow_nan=False)
             # Preserve the private completed-HTTP capability through domain
             # validation. It is an attribute, never a JSON field/checkpoint.
             return _ReceivedModelResponse(result, output._receipt) if type(output) is _ReceivedModelResponse else result

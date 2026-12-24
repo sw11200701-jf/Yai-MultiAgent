@@ -1,9 +1,9 @@
 """Private bridge admission, not a provider-usage or completed-response receipt."""
-import hashlib,json,time
-from sqlalchemy import select,update,func
+import hashlib,json
+from sqlalchemy import select,func
 from app.db import utc_now
 from app.errors import AppError
-from app.execution.models import ExecutionRun,ExecutionStep,ExecutionBlob
+from app.execution.models import ExecutionBlob
 
 MAX_RUN_CONTEXT_TOKENS=67108864
 MAX_DOCUMENT_CONTEXT_TOKENS=134217728
@@ -35,12 +35,11 @@ def reserve_context(session,execution,*,lease_owner,lease_seconds):
             or type(plan['context_tokens']) is not int or not 512<=plan['context_tokens']<=1048576
             or type(plan['image_tokens']) is not int or not 0<=plan['image_tokens']<=plan['context_tokens']):
         raise AppError('EXECUTION_PREFLIGHT_ONLY','模型预约必须由受信预检生成',409)
-    now=time.time()
+    from .storage import renew_owned_lease
     # Acquire the same run lease's writer fence before summing/inserting, so
     # parallel branches cannot each spend the same remaining context budget.
-    fenced=session.execute(update(ExecutionRun).where(ExecutionRun.run_id==execution.run_id,
-        ExecutionRun.lease_owner==lease_owner,ExecutionRun.lease_until>=now).values(lease_until=now+lease_seconds))
-    if fenced.rowcount!=1:raise AppError('LEASE_LOST','模型预约租约已失效',409)
+    if not renew_owned_lease(session, execution.run_id, lease_owner, lease_seconds):
+        raise AppError('LEASE_LOST','模型预约租约已失效',409)
     identifier=hashlib.sha256((execution.run_id+':model-context:'+execution.execution_id).encode()).hexdigest()
     if session.get(ExecutionBlob,identifier) is not None:
         raise AppError('EFFECT_NOT_REPLAYABLE','此模型步骤已预约，禁止再次发出请求',409)

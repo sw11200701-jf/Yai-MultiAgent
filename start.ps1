@@ -1,8 +1,9 @@
 param(
-    [ValidateSet('fixture','deepseek')][string]$Mode = 'fixture',
+    [ValidateSet('catalog','fixture','deepseek')][string]$Mode = 'catalog',
     [switch]$Verification
 )
 $ErrorActionPreference = 'Stop'
+if ($Verification -and !$PSBoundParameters.ContainsKey('Mode')) { $Mode = 'fixture' }
 $root = $PSScriptRoot
 $python = Join-Path $root 'runtime\venv\Scripts\python.exe'
 if ($Mode -eq 'deepseek' -and !$env:ZHANGPU_HARNESS_DEEPSEEK_KEY) {

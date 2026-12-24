@@ -91,14 +91,17 @@ def version(model, provider):
     return f'p{provider.get("runtime_revision", provider["revision"])}:m{model.get("runtime_revision", model["revision"])}'
 
 
-def insert(session, context, kind, value):
+def insert(session, context, kind, value, *, commit=True):
     stamp = utc_now()
     value = {**value, 'revision': 1, 'created_at': stamp, 'updated_at': stamp}
     session.add(Resource(kind=kind, resource_id=value['id'], tenant_id=context.tenant_id,
         workspace_id=context.workspace_id, owner_id=context.operator_id,
         payload=json.dumps(value, ensure_ascii=False), created_at=stamp, updated_at=stamp))
     audit(session, context, 'model_catalog_create', kind, value['id'])
-    session.commit()
+    if commit:
+        session.commit()
+    else:
+        session.flush()
     return value
 
 
@@ -288,7 +291,7 @@ def update_provider(session, context, identifier, body):
     return clean_retired(session, context, identifier)
 
 
-def create_model(session, context, provider_id, body):
+def create_model(session, context, provider_id, body, *, commit=True):
     from app.platform_api import write_lock
     write_lock(session)
     _, provider = managed_row(session, context, PROVIDER, provider_id, write=True)
@@ -298,7 +301,7 @@ def create_model(session, context, provider_id, body):
     value.update(id=new_id('mc'), provider_id=provider_id)
     _check_parent(session, context, value, sharing['visibility'], active=sharing['approved'])
     value.update(sharing, workspace_use=sharing['visibility'] == 'public')
-    return model_view(insert(session, context, MODEL, value), provider)
+    return model_view(insert(session, context, MODEL, value, commit=commit), provider)
 
 
 def update_model(session, context, identifier, body):

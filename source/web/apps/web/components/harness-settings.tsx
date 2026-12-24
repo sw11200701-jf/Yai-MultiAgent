@@ -1,31 +1,71 @@
 'use client';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {Alert, Button, Select, Space} from 'antd';
 import {request, send} from '@/lib/api';
 import {errorMessage} from '@/lib/errors';
 
-type Models = {model_id:string|null; options:{id:string;name:string;platform:string}[]};
+type SetupChoice = {id:string;name:string;platform:string;version:string};
+type Models = {model_id:string|null; options:{id:string;name:string;platform:string}[]; setup?:SetupChoice[]};
 export function HarnessModel({onManage}:{onManage:()=>void}) {
   const [data,setData]=useState<Models>(), [busy,setBusy]=useState(false), [error,setError]=useState('');
+  const [saved,setSaved]=useState(false), [source,setSource]=useState('');
+  const pending=useRef(false);
+  const choices=data?.setup||[];
+  const selected=choices.find(item=>item.id===source)||choices[0];
   useEffect(()=>{
     const ctrl=new AbortController();
     request<Models>('/multiagent/model',{signal:ctrl.signal}).then(setData).catch(e=>{if(!ctrl.signal.aborted)setError(errorMessage(e));});
     return ()=>ctrl.abort();
   },[]);
   async function change(id:string){
-    setBusy(true);setError('');
-    try {await send('/multiagent/model',{model_id:id||null},'PUT');setData(current=>current&&({...current,model_id:id||null}));}
-    catch(e){setError(errorMessage(e));}finally{setBusy(false);}
+    if(pending.current)return;
+    pending.current=true;setBusy(true);setError('');setSaved(false);
+    try {
+      await send('/multiagent/model',{model_id:id||null},'PUT');
+      setData(current=>current&&({...current,model_id:id||null}));setSaved(true);
+    }catch(e){setError(errorMessage(e));}finally{pending.current=false;setBusy(false);}
   }
-  return <section><Space wrap><label htmlFor="harness-model">我的主智能体模型</label>
-    <Select id="harness-model" style={{minWidth:220}} loading={!data||busy} disabled={!data||busy}
+  async function setup(){
+    if(!selected||pending.current)return;
+    pending.current=true;setBusy(true);setError('');setSaved(false);
+    try{
+      setData(await send<Models>('/multiagent/model/setup',{
+        source_id:selected.id,version:selected.version,confirm_workspace_use:true,
+      }));
+      setSaved(true);
+    }catch(e){
+      setError(errorMessage(e));
+      // A lost acknowledgement must not automatically issue another creation.
+      try {setData(await request<Models>('/multiagent/model'));}catch{/* Keep the first error visible. */}
+    }finally{pending.current=false;setBusy(false);}
+  }
+  return <section style={{maxWidth:740,display:'grid',gap:16,minWidth:0}}>
+    {error&&<Alert type="error" showIcon message={error}/>}
+    {saved&&<Alert type="success" showIcon message={data?.model_id?'主智能体模型已选好，下一次提问生效。':'已恢复启动设置。'}
+      action={<Button href="?page=workbench">返回工作台</Button>}/>}
+    {data && !data.options.length && selected ? <div className="panel" style={{display:'grid',gap:14,minWidth:0}}>
+      <strong>用已有的 DeepSeek 配置主智能体</strong>
+      <div>当前模型没有开启工具调用。可以沿用同一平台和密钥，单独新增一个支持工具调用的 deepseek-flash，原模型和工作流保持不变。</div>
+      {choices.length>1?<Select aria-label="选择已有模型" disabled={busy} value={selected.id}
+        style={{width:'100%',minWidth:0}} options={choices.map(x=>({value:x.id,label:x.platform+' · '+x.name}))} onChange={setSource}/>
+        :<strong style={{overflowWrap:'anywhere'}}>{selected.platform} · {selected.name}</strong>}
+      <div>新模型对本空间公开，只有你的账号会自动选用。配置时不调用模型，实际提问可能产生费用。</div>
+      <Space wrap>
+        <Button type="primary" loading={busy} onClick={setup}>新建并使用</Button>
+        <Button disabled={busy} onClick={onManage}>管理模型与密钥</Button>
+      </Space>
+    </div> : <>
+    <Space wrap><label htmlFor="harness-model">我的主智能体模型</label>
+    <Select id="harness-model" style={{width:'min(340px, 65vw)'}} loading={(!data&&!error)||busy} disabled={!data||busy}
       value={data?.model_id||''} onChange={change} options={[
         {value:'',label:'跟随启动配置'},
         ...(data?.model_id&&!data.options.some(m=>m.id===data.model_id)?[{value:data.model_id,label:'原模型已不可用',disabled:true}]:[]),
         ...(data?.options||[]).map(m=>({value:m.id,label:m.name+' · '+m.platform}))]}/>
-    <Button onClick={onManage}>管理模型与密钥</Button></Space>
+    <Button disabled={busy} onClick={onManage}>管理模型与密钥</Button></Space>
     <p>选择后从下一次提问生效。可选范围为当前账号获准使用、支持工具调用的 DeepSeek 官方模型。</p>
-    {error&&<Alert type="error" message={error}/>}</section>;
+    {data && !data.options.length && <Alert showIcon type="info" message="暂无可选主模型"
+      description="请在模型管理中核对官方服务地址、密钥、模型启用状态、使用授权和工具调用能力。若当前模型专用于公开推理或融资工作流，可另建支持工具调用的模型，保留原有配置。"/>}
+    </>}</section>;
 }
 
 type Entry={name:string;url:string};
