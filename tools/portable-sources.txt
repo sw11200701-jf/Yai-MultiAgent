@@ -411,6 +411,7 @@ source/web/apps/web/components/providers.tsx
 source/web/apps/web/components/publication-access-check.tsx
 source/web/apps/web/components/role-resource-policy.tsx
 source/web/apps/web/components/roles.tsx
+source/web/apps/web/components/run-answer.tsx
 source/web/apps/web/components/run-canvas.module.css
 source/web/apps/web/components/run-canvas.tsx
 source/web/apps/web/components/run-directory.module.css
@@ -418,7 +419,10 @@ source/web/apps/web/components/run-directory.tsx
 source/web/apps/web/components/run-event-links.tsx
 source/web/apps/web/components/run-history.module.css
 source/web/apps/web/components/run-history.tsx
+source/web/apps/web/components/run-report.tsx
 source/web/apps/web/components/run-retention-summary.tsx
+source/web/apps/web/components/run-step.tsx
+source/web/apps/web/components/run-values.tsx
 source/web/apps/web/components/runs.tsx
 source/web/apps/web/components/semantic-document-job.tsx
 source/web/apps/web/components/session-policies.tsx
@@ -430,6 +434,7 @@ source/web/apps/web/components/tool-binding.tsx
 source/web/apps/web/components/tool-catalog-details.tsx
 source/web/apps/web/components/tool-catalog.tsx
 source/web/apps/web/components/tool-origin-policy.tsx
+source/web/apps/web/components/use-run-record.ts
 source/web/apps/web/components/workbench-application-inputs.tsx
 source/web/apps/web/components/workbench-business.tsx
 source/web/apps/web/components/workbench.tsx
@@ -555,6 +560,10 @@ source/web/apps/web/lib/workflow/directory-r2.test.cjs
 source/web/apps/web/lib/workflow/document-node.ts
 source/web/apps/web/lib/workflow/field-validation.ts
 source/web/apps/web/lib/workflow/guided-workflow.test.cjs
+source/web/apps/web/lib/workflow/history-graph.test.cjs
+source/web/apps/web/lib/workflow/history-graph.ts
+source/web/apps/web/lib/workflow/history-read.ts
+source/web/apps/web/lib/workflow/history-values.ts
 source/web/apps/web/lib/workflow/input-values.ts
 source/web/apps/web/lib/workflow/knowledge-resources.test.cjs
 source/web/apps/web/lib/workflow/labels.ts

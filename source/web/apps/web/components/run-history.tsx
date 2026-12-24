@@ -4,6 +4,8 @@ import { Button, Collapse, Pagination, Space, Tag } from 'antd';
 import { useEffect, useMemo, useState } from 'react';
 import { request, time, type Json } from '@/lib/api';
 import { errorMessage, formatError, type FormattedError } from '@/lib/errors';
+import { cleanValue } from '@/lib/workflow/history-values';
+import { stepName } from '@/lib/workflow/history-graph';
 import { nodeStatusLabels, runOverview, type RunNodeGroup } from '@/lib/workflow/run-overview';
 import type { RunEventPage, StudioEvent } from '@/lib/workflow/types';
 import { ErrorBanner, JsonView } from './shared';
@@ -49,7 +51,7 @@ function EventPayload({ runId, summary }: { runId: string; summary: StudioEvent 
   }, [runId, summary.sequence, attempt]);
   if (error) return <><ErrorBanner error={error}/><Button size="small" onClick={() => setAttempt(value => value + 1)}>重试读取</Button></>;
   if (!value) return <p role="status">正在读取事件明细…</p>;
-  return Object.keys(value.data || {}).length ? <JsonView value={value.data}/> : <p className="subtle">此事件没有附加数据。</p>;
+  return Object.keys(value.data || {}).length ? <JsonView value={cleanValue(value.data)}/> : <p className="subtle">此事件没有附加数据。</p>;
 }
 
 function EventLog({ runId }: { runId: string }) {
@@ -75,7 +77,7 @@ function EventLog({ runId }: { runId: string }) {
       label: <span className={styles.eventLabel}><small>#{event.sequence}</small>
         <strong>{eventLabels[event.type] || event.type}</strong>
         <span>{event.node_id || '运行'} · {time(event.created_at)}</span></span>,
-      children: Object.keys(event.data || {}).length ? <JsonView value={event.data}/> : <p className="subtle">此事件没有附加数据。</p>,
+      children: Object.keys(event.data || {}).length ? <JsonView value={cleanValue(event.data)}/> : <p className="subtle">此事件没有附加数据。</p>,
     }))}/> : <p className="subtle">没有更多事件。</p>)}
     <div className={styles.pager}>
       <Button size="small" disabled={cursors.length < 2} onClick={() => { setPage(undefined); setCursors(value => value.slice(0, -1)); }}>上一页</Button>
@@ -95,7 +97,7 @@ export default function RunHistory({ run, events }: { run: Json; events: StudioE
   const nodes = run.workflow_snapshot?.nodes;
   const terminal = run.capabilities?.is_terminal === true || closed.has(run.status);
   const { groups, attention, counts } = useMemo(
-    () => runOverview(events, Array.isArray(nodes) ? nodes : [], run.id, terminal), [events, nodes, run.id, terminal],
+    () => runOverview(events, Array.isArray(nodes) ? nodes.filter((n:Json) => n?.id).map((node:any) => ({id:node.id,label:stepName(node,nodes).title})) : [], run.id, terminal), [events, nodes, run.id, terminal],
   );
   const currentPage = Math.min(page, Math.max(1, Math.ceil(groups.length / pageSize)));
   function row(group: RunNodeGroup) {
@@ -119,16 +121,16 @@ export default function RunHistory({ run, events }: { run: Json; events: StudioE
         <NodeLabel group={group}/>
         {!!group.latest.event.data?.error && <p>{errorMessage(group.latest.event.data.error)}</p>}
       </li>)}</ul>
-      {attention.length > attentionLimit && <small>还有 {attention.length - attentionLimit} 项，请展开节点记录查看。</small>}
+      {attention.length > attentionLimit && <small>还有 {attention.length - attentionLimit} 项，请展开步骤记录查看。</small>}
     </div>}
     <Collapse size="small" className={styles.tools} destroyOnHidden items={[
-      { key: 'nodes', label: `节点记录（${groups.length}）`, children: groups.length ? <>
+      { key: 'nodes', label: `步骤记录（${groups.length}）`, children: groups.length ? <>
         <Collapse size="small" destroyOnHidden items={groups.slice((currentPage - 1) * pageSize, currentPage * pageSize).map(row)}/>
         {groups.length > pageSize && <Pagination className={styles.pager} size="small" current={currentPage}
           pageSize={pageSize} total={groups.length} showSizeChanger={false} onChange={setPage}/>}
       </> : <p className="subtle">暂无节点记录。</p> },
-      { key: 'events', label: '完整事件日志', children: <EventLog runId={run.id}/> },
-      { key: 'snapshot', label: '执行配置快照', children: <JsonView value={run}/> },
+      { key: 'events', label: '全部操作记录', children: <EventLog runId={run.id}/> },
+      { key: 'snapshot', label: '运行时的配置', children: <JsonView value={cleanValue(run)}/> },
     ]}/>
   </section>;
 }
