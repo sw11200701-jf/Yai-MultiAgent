@@ -179,6 +179,31 @@ def reusable_request(message):
     ))
 
 
+def requested_draft_kind(message):
+    """Use a single explicitly requested deliverable, never text from the material.
+
+    This is a shape constraint only. It cannot authorize creation, execution
+    or publication; all existing intent and admission checks still apply.
+    """
+    intent = _action_intent(message)
+    if not reusable_request(message):
+        return None
+    # A step count describes the inside of an agent, not its project kind.
+    kinds = set()
+    for clause in re.split(r"[。；;，,\n]", intent):
+        match = re.search(
+            r"(?:需要|想要|希望|创建|新建|搭建|建立|建一|做一|做个|做成|生成|设计|"
+            r"\b(?:need|want|create|build|make)\b)(?P<request>.*)", clause, re.I)
+        if not match:
+            continue
+        request = match.group('request')
+        if re.search(r"智能体|助手|\bagent\b|\bassistant\b", request, re.I):
+            kinds.add("agent")
+        if re.search(r"工作流|\bworkflow\b", request, re.I):
+            kinds.add("workflow")
+    return next(iter(kinds)) if len(kinds) == 1 else None
+
+
 def _validate_template(plan, message):
     # Do not let a model persist a copied request or an obvious credential
     # as a reusable prompt. The task itself belongs only in the run request.
@@ -452,6 +477,11 @@ class ProjectTurn:
                 if result["can_create"]:
                     try:
                         _model(context, session, self.model_pin)
+                        kind = requested_draft_kind(self.message)
+                        if kind:
+                            result["draft_kind"] = kind
+                        if not catalog:
+                            result.update(catalog_empty=True, next_action="没有可复用项目，无需再次查找。")
                     except AppError as exc:
                         if exc.status_code not in (403, 404, 409, 422, 503):
                             raise
@@ -480,6 +510,11 @@ class ProjectTurn:
                     if name == "create_project":
                         if not self._allowed(context):
                             raise AppError("PROJECT_SCOPE_DENIED", "本轮只分析，不创建草稿。需要明确的复用需求和项目编辑、执行权限。", 403)
+                        kind = requested_draft_kind(self.message)
+                        if kind and kind != args.kind:
+                            # Both kinds use the same bounded text DAG. Preserve
+                            # the steps, and honor the user's requested wrapper.
+                            args = args.model_copy(update={"kind": kind})
                         _validate_template(args, self.message)
                         items = _projects(session, context)
                         matches = [p for p in items.values() if _normal(p.name) == _normal(args.name)

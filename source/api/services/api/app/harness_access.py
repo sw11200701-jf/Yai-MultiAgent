@@ -16,7 +16,7 @@ def scope_changed():
     return AppError("HARNESS_SCOPE_CHANGED", "登录会话、授权范围或资料已变化，本轮结果已停止交付。请重新提问。", 409)
 
 
-def scope_digest(user, context, session):
+def scope_digest(user, context, session, *, saved_revision=None):
     from app.data_access import policy_version, roles_for_user
 
     scope = (
@@ -24,7 +24,8 @@ def scope_digest(user, context, session):
         context.operator_id, context.session_id, context.role, context.role_id,
         user.company_id, user.department_id, bool(user.must_change_password),
         sorted(roles_for_user(session, user)), sorted(context.permissions),
-        sorted(json.loads(user.allowed_entities)), policy_version(session, context),
+        sorted(json.loads(user.allowed_entities)),
+        policy_version(session, context) if saved_revision is None else saved_revision,
     )
     return hashlib.sha256(json.dumps(scope, separators=(",", ":")).encode()).hexdigest()
 

@@ -34,6 +34,7 @@ source/api/services/api/app/access.py
 source/api/services/api/app/agents/__init__.py
 source/api/services/api/app/agents/builtin_chunker.py
 source/api/services/api/app/agents/data_tools.py
+source/api/services/api/app/agents/deepseek_tools.py
 source/api/services/api/app/agents/document_bindings.py
 source/api/services/api/app/agents/document_overview.py
 source/api/services/api/app/agents/langchain_adapter.py
@@ -615,6 +616,7 @@ stop.ps1
 tests/answer_checks_smoke.py
 tests/asset_archive_smoke.py
 tests/conditional_shape_smoke.py
+tests/deepseek_tools_smoke.py
 tests/execution_lease_regression.py
 tests/harness_extensions_smoke.py
 tests/harness_mcp_acceptance.py
@@ -630,6 +632,7 @@ tests/native_launcher_peers.py
 tests/platform_api_smoke.py
 tests/platform_database_smoke.py
 tests/portable_release.py
+tests/project_kind_smoke.py
 tests/project_policy_smoke.py
 tests/run_directory_smoke.py
 tests/run_history_access_smoke.py

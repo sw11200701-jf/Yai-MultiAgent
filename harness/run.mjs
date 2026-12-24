@@ -12,6 +12,7 @@ const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const first = await lines[Symbol.asyncIterator]().next();
 lines.close();
 const task = JSON.parse(first.value);
+const withThinking = process.env.ZHANGPU_TOOL_THINKING === 'enabled';
 const nativePatches = task.nativePatches ?? [];
 const intent = task.intent ?? {};
 const directions = [
@@ -23,7 +24,7 @@ const directions = [
 ];
 if (intent.noRun) directions.push('本次不得调用项目或创建草稿。');
 else if (intent.reuse) directions.push('本次明确要求实际使用项目。先 find_projects，选择相符且可用的项目后立即 run_project。不可用时说明原因。只依据这次的新结果，不能混入前文数据。');
-else if (intent.reusable) directions.push('本轮存在复用意图。分析所需角色和步骤，先用 find_projects 查已有项目；有合适的就运行。无合适项目且有真实试跑输入、can_create 为真时，直接用 create_project 一次完成建草稿和试跑。切勿把用户的具体人名、金额或日期写进模板。');
+else if (intent.reusable) directions.push('本轮存在复用意图。分析所需角色和步骤，先用 find_projects 不带关键词查已有项目。catalog_empty 为真时禁止重复查找。用户指定的类型及步骤数优先，draft_kind 为 agent 时将分步任务写入同一智能体的 steps；有合适的就运行。无合适项目且有真实试跑输入、can_create 为真时，直接用 create_project 一次完成建草稿和试跑。切勿把用户的具体人名、金额或日期写进模板。');
 if (intent.review) directions.push('本轮用户明确要求委派，主智能体的第一项动作必须是调用 delegate_review，按用户分工等待审阅员完成。仅主智能体执行委派，审阅员只负责被分配的部分，不再委派。');
 const blockedRows = [
   'deepseek-llm-api-extensions', 'session-log-deepseek', 'plugin-package-inventory-deepseek',
@@ -38,7 +39,11 @@ await writeFile(patch, JSON.stringify([
       baseURL: process.env.ZHANGPU_MODEL_URL, apiKeyEnv: 'ZHANGPU_MODEL_KEY',
       // Allow the documented ten-minute provider queue plus transport slack.
       // Keep one original request, even when a heartbeat is delayed.
-      thinking: 'disabled', defaultContextWindow: 64000, streamIdleTimeoutMs: 620000,
+      // The official Messages adapter owns the complete thinking and tool
+      // blocks across turns. Keep raw blocks in this task's temporary home.
+      thinking: withThinking ? 'enabled' : 'disabled',
+      reasoningEffort: withThinking ? 'low' : 'off',
+      defaultContextWindow: 64000, streamIdleTimeoutMs: 620000,
       retryPolicy: { mode: 'normal', maxRetries: 0, backoff: {} },
     },
   },
@@ -104,7 +109,17 @@ try {
         if (method === 'session.event') {
           const event = params.event;
           if (event?.type === 'step/start') metrics.steps++;
-          if (event?.type === 'assistant/message') metrics.responses++;
+          if (event?.type === 'assistant/message') {
+            metrics.responses++;
+            const content = event.data?.message?.content;
+            if (Array.isArray(content) && content.some(block =>
+              ['reasoning', 'thinking'].includes(block.type) && Boolean(block.text || block.thinking))) {
+              metrics.thinkingResponses = (metrics.thinkingResponses || 0) + 1;
+              if (content.some(block => ['tool-call', 'tool_call', 'tool-use', 'tool_use'].includes(block.type))) {
+                metrics.thinkingToolResponses = (metrics.thinkingToolResponses || 0) + 1;
+              }
+            }
+          }
           if (event?.type === 'llm/retry') metrics.retries++;
           if (event?.type === 'tool/result' && event.data?.message?.isError) metrics.toolErrors++;
           if (event?.type === 'turn/end' && event.data?.reason?.kind === 'error') {

@@ -100,12 +100,22 @@ def _setup_sources(context, session, candidates):
 
 def _catalog_choices(context, session):
     options, candidates = [], {}
+    identical_routes, general = set(), []
     for item in usable_catalog(session, context)["items"]:
         config = resolve_runtime_model(item["id"], context=context, session=session)
         if compatible(config):
+            # Keep duplicate direct-answer profiles available for explicit
+            # selection without making the general model ambiguous.
+            identical_routes.add((config.base_url.rstrip("/"), config.model, config.secret_ref))
+            if (config.capabilities.get("reasoning_profile") or {}).get("mode") != "disabled":
+                general.append(item["id"])
             options.append({"id": item["id"], "name": item["name"], "platform": item["provider_name"]})
         elif item["source"] == "managed" and config.model == DEFAULT_DEEPSEEK and _official_model(config):
             candidates[item["id"]] = item
+    if len(options) > 1 and len(identical_routes) == 1 and len(general) == 1:
+        for option in options:
+            if option["id"] == general[0]:
+                option["preferred"] = True
     return options, candidates
 
 
@@ -115,7 +125,8 @@ def _default_route(options):
     if mode in {"fixture", "deepseek"}:
         return mode, None
     if mode in {"catalog", "unconfigured", ""}:
-        return "catalog", options[0]["id"] if len(options) == 1 else None
+        preferred = [option["id"] for option in options if option.get("preferred")]
+        return "catalog", options[0]["id"] if len(options) == 1 else preferred[0] if len(preferred) == 1 else None
     return "unconfigured", None
 
 
@@ -402,6 +413,14 @@ async def execute(task, context, model_config, run_id, binding):
                 with SessionLocal() as session:
                     caller = binding.resolve(session)
                     native_patches = leases.enter_context(pinned_patches(caller, session))
+                    from app.agents.deepseek_tools import CHAT_MODELS, thinking
+                    use_thinking = mode == "deepseek" and model in CHAT_MODELS
+                    if model_pin:
+                        pinned = resolve_runtime_model(model_pin[0], context=caller, session=session,
+                                                       expected_version=model_pin[1])
+                        if not compatible(pinned):
+                            raise AppError("MODEL_NOT_AVAILABLE", "主智能体的工具权限已发生变化，请重新选择。", 409)
+                        use_thinking = use_thinking and thinking(pinned)
                 server = await asyncio.start_server(use_tool, "127.0.0.1", 0, limit=16384)
                 env = {
                     name: os.environ[name] for name in ("SystemRoot", "WINDIR", "PATH", "PATHEXT", "COMSPEC")
@@ -411,6 +430,7 @@ async def execute(task, context, model_config, run_id, binding):
                     "DSH_HOME": temporary, "HOME": temporary, "USERPROFILE": temporary,
                     "TEMP": temporary, "TMP": temporary, "TMPDIR": temporary, "ZHANGPU_MODEL": model,
                     "ZHANGPU_MODEL_KEY": key, "ZHANGPU_MODEL_URL": endpoint,
+                    "ZHANGPU_TOOL_THINKING": "enabled" if use_thinking else "disabled",
                     "ZHANGPU_TOOL_PORT": str(server.sockets[0].getsockname()[1]), "ZHANGPU_TOOL_TOKEN": capability,
                     "OTEL_SDK_DISABLED": "true",
                 })
@@ -465,7 +485,7 @@ async def execute(task, context, model_config, run_id, binding):
                                 yield frame(extensions.notifications.get_nowait())
                             answer = str(event["text"]).strip()
                             metrics = {key: value for key, value in (event.get("metrics") or {}).items()
-                                       if key in {"steps", "responses", "retries", "toolErrors"}
+                                       if key in {"steps", "responses", "retries", "toolErrors", "thinkingResponses", "thinkingToolResponses"}
                                        and isinstance(value, int) and value >= 0}
                             if not answer:
                                 raise ValueError("incomplete workflow")
@@ -536,7 +556,7 @@ async def execute(task, context, model_config, run_id, binding):
                                 counts = event.get("metrics")
                                 if isinstance(counts, dict):
                                     failure["metrics"] = {k: v for k, v in counts.items()
-                                                          if k in {"steps", "responses", "retries", "toolErrors"}
+                                                          if k in {"steps", "responses", "retries", "toolErrors", "thinkingResponses", "thinkingToolResponses"}
                                                           and type(v) is int and 0 <= v <= 10000}
                             raise ValueError("runtime failure")
                     await process.wait()

@@ -68,7 +68,31 @@ def trial(owner, member, task, kind, total, previous=None, published=False):
     return project
 
 
-def exercise(owner, member, port):
+def check_draft_history(owner, member, password, project):
+    # Importing an unrelated policy changes the global policy counter.
+    # Completed, input-only trials remain readable in the initiating session.
+    kb = owner.call("POST", "/knowledge-bases", 201, json={"name": "独立差旅制度"}).json()["id"]
+    doc = owner.call("POST", f"/knowledge-bases/{kb}/documents", 201,
+                     files={"file": ("policy.txt", "本次无关的制度修订".encode(), "text/plain")}).json()
+    path = "/knowledge/documents/" + doc["id"]
+    ver = owner.call("POST", path + "/parse", json={}).json()
+    owner.call("POST", path + "/publish", json={"version_id": ver["id"]})
+    rid = project["run_id"]
+    with Client(str(owner.base_url).rstrip("/")) as other:
+        other.sign_in("login", "project_owner", password)
+        for suffix in ("", "/events", "/trace"):
+            url = "/runs/" + rid + suffix
+            for denied in (member, other):
+                denied.call("GET", url, 404)
+            data = owner.call("GET", url).json()
+            if not suffix:
+                assert data["id"] == rid and data["status"] == "succeeded"
+            else:
+                assert data
+    print("COMPLETED_DRAFT_SESSION_AND_HISTORY_OK", flush=True)
+
+
+def exercise(owner, member, port, password):
     assert not owner.call("GET", "/workflows").json()["items"]
     assert not owner.call("GET", "/agents").json()["items"]
     task = "每周都要汇总工单周报，完成12件，待处理8件"
@@ -87,6 +111,7 @@ def exercise(owner, member, port):
     trial(owner, member, "新的工单周报，完成4件，待处理5件", "workflow", 9, flow)
     agent = trial(owner, member, "帮我创建工单核算助手，完成17件，待处理6件", "agent", 23)
     trial(owner, member, "使用工单核算助手，完成14件，待处理8件", "agent", 22, agent)
+    check_draft_history(owner, member, password, agent)
     count_before = len(owner.call("GET", "/runs").json()["items"])
     for request in ("只查看工单核算助手，不要运行", "如何调用工单核算助手？", "请调用「另一位工单核算助手」"):
         event = turn(owner, request + "，模拟检索停步，完成1件，待处理2件")[-1]
@@ -169,13 +194,14 @@ def main():
         await_http(http, base + "/healthz", api, 200)
         owner = stack.enter_context(Client(base))
         member = stack.enter_context(Client(base))
-        owner.sign_in("setup", "project_owner", secrets.token_urlsafe(24))
+        password = secrets.token_urlsafe(24) + "@X1"
+        owner.sign_in("setup", "project_owner", password)
         user = owner.call("POST", "/users", 201, json={"username": "project_member", "role_id": "member"}).json()
         member.sign_in("login", "project_member", user["initial_password"])
         member.call("POST", "/auth/password", json={"current_password": user["initial_password"],
                                                      "new_password": secrets.token_urlsafe(24)})
         member.token = member.call("GET", "/auth/csrf").json()["csrf_token"]
-        exercise(owner, member, model_port)
+        exercise(owner, member, model_port, password)
 
 
 if __name__ == "__main__":

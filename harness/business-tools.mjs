@@ -168,7 +168,7 @@ export function apply(ctx) {
       name: 'create_project',
       description: '仅限主智能体。确认无合适项目且本次明确有复用价值时，创建一个私有草稿并立即以本次输入试跑。不会发布。',
       parameters: {
-        kind: text('agent 为专用助手，workflow 为分步工作流。', true),
+        kind: text('优先采用 find_projects 返回的 draft_kind。专用助手或智能体选 agent，即使分多步处理。独立工作流选 workflow。', true),
         name: text('简短、可复用的项目名称。', true),
         purpose: text('通用任务目标，不含当次私有数据。', true),
         reuse_reason: text('本次需求为什么值得复用。', true),

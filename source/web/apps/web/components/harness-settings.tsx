@@ -69,7 +69,7 @@ export function HarnessModel({onManage,onApplied}:{onManage:()=>void;onApplied?:
         ...(data?.model_id&&!data.options.some(m=>m.id===data.model_id)?[{value:data.model_id,label:'原模型已不可用',disabled:true}]:[]),
         ...(data?.options||[]).map(m=>({value:m.id,label:m.name+' · '+m.platform}))]}/>
     <Button disabled={busy} onClick={onManage}>管理模型与密钥</Button></Space>
-    <p>可选用支持工具调用、已授权的 DeepSeek 官方模型。更改从下一次提问生效。</p>
+    <p>主智能体可直接使用已授权的 DeepSeek 模型。只有一个合适的模型时会自动选择，更改从下一次提问生效。</p>
     {data && !data.options.length && !['fixture','deepseek'].includes(data.default_mode||'') && <Alert showIcon type="info" message="暂无可选主模型"
       description="请在模型管理中核对官方服务地址、密钥、模型启用状态、使用授权和工具调用能力。若当前模型专用于公开推理或融资工作流，可另建支持工具调用的模型，保留原有配置。"/>}
     </>}</section>;

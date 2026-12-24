@@ -71,6 +71,57 @@ def _owner_read(session, context, row, execution, run):
     authorize_dependencies(session, context, run, models=True)
 
 
+def _plain_draft_history(session, context, user, run, row, execution):
+    """Revalidate an input-only completed draft after an unrelated data import.
+
+    A second login, a change of principal/role/permissions or any governed
+    source still fails closed. This path is only for interactive history.
+    """
+    import hmac
+    from app.data_access import policy_version
+    from app.data_models import DataDerivation
+    from app.execution.storage import authorize_dependencies
+    from app.harness_access import scope_digest
+    from app.resource_policy import require_execute
+
+    identity = run.get("execution_identity") or {}
+    if (execution is None or user.id != execution.principal_id or user.id != row.owner_id
+            or identity.get("kind") != "draft" or run.get("status") != "succeeded"
+            or run.get("artifact_ids") or run.get("document_artifact_ids") or run.get("dataset_id")):
+        _deny()
+    nodes = (run.get("workflow_snapshot") or {}).get("nodes")
+    if not nodes or any(node.get("type") not in {"start", "llm", "answer"} for node in nodes):
+        _deny()
+    if session.scalar(select(DataDerivation.resource_pk).where(
+            DataDerivation.resource_pk == row.id).limit(1)) is not None:
+        _deny()
+    binding = scoped(session, context, "harness_run_binding", row.resource_id)
+    if not binding or binding.owner_id != user.id:
+        _deny()
+    saved = json.loads(binding.payload)
+    revision = saved.get("draft_policy_revision")
+    current = policy_version(session, context)
+    if type(revision) is not int or not 0 <= revision < current:
+        _deny()
+    if not hmac.compare_digest(saved["digest"], scope_digest(user, context, session, saved_revision=revision)):
+        _deny()
+    try:
+        for kind in ("workflow", "agent"):
+            key = identity.get(kind + "_id")
+            if not key and kind == "agent":
+                continue
+            if not key:
+                _deny()
+            get_resource(session, kind, key, context, access="write")
+            require_execute(session, context, kind, key)
+        authorize_dependencies(session, context, run, models=True)
+    except AppError:
+        _deny()
+    if policy_version(session, context) != current:
+        _deny()
+    return run
+
+
 def history_run(session, context, run_id):
     from app.execution.trace import authorize_view
     from app.harness_access import protect_run_read
@@ -86,7 +137,12 @@ def history_run(session, context, run_id):
     run = json.loads(row.payload)
     if run.get("id") != run_id:
         _deny()
-    protect_run_read(session, user, context, run_id)
+    try:
+        protect_run_read(session, user, context, run_id)
+    except AppError as exc:
+        if exc.code != "NOT_FOUND":
+            raise
+        return _plain_draft_history(session, context, user, run, row, execution)
     if user.role == "super_admin":
         return run
     if execution and execution.principal_id != user.id and run.get("request", {}).get("platform_publication"):

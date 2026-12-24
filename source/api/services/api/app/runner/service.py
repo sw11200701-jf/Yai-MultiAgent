@@ -324,7 +324,13 @@ class RunScheduler:
         payload["engine"] = engine_identity(payload["workflow_snapshot"])
         if harness_binding is not None:
             harness_binding.resolve(session)
-            save_resource(session, "harness_run_binding", run.id, {"digest": harness_binding.digest}, context)
+            binding_data = {"digest": harness_binding.digest}
+            if request.run_kind == "draft":
+                # Preserve the policy counter for an exact same-session history
+                # check. In-flight delivery and execution still use the full digest.
+                from app.data_access import policy_version
+                binding_data["draft_policy_revision"] = policy_version(session, context)
+            save_resource(session, "harness_run_binding", run.id, binding_data, context)
         payload["execution_identity"] = {"kind": "application" if application is not None else "node_test" if request.node_test else "draft" if request.run_kind == "draft" else "agent" if request.agent_id else "workflow",
             "graph_sha256": payload["engine"]["dsl_sha256"], "source_graph_sha256": source_hash,
             "revision": request.draft_revision, "workflow_id": workflow.id,
