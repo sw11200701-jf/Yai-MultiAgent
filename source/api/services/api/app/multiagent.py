@@ -98,10 +98,7 @@ def _setup_sources(context, session, candidates):
     return list(sources.values())
 
 
-@router.get("/multiagent/model")
-def model_choices(request: Request, session=Depends(get_session)):
-    context = identity(request)
-    TurnBinding.bind(context, session)
+def _catalog_choices(context, session):
     options, candidates = [], {}
     for item in usable_catalog(session, context)["items"]:
         config = resolve_runtime_model(item["id"], context=context, session=session)
@@ -109,9 +106,43 @@ def model_choices(request: Request, session=Depends(get_session)):
             options.append({"id": item["id"], "name": item["name"], "platform": item["provider_name"]})
         elif item["source"] == "managed" and config.model == DEFAULT_DEEPSEEK and _official_model(config):
             candidates[item["id"]] = item
+    return options, candidates
+
+
+def _default_route(options):
+    # An explicit installation mode must never silently change provider or start billing.
+    mode = os.environ.get("ZHANGPU_HARNESS_MODE", "catalog")
+    if mode in {"fixture", "deepseek"}:
+        return mode, None
+    if mode in {"catalog", "unconfigured", ""}:
+        return "catalog", options[0]["id"] if len(options) == 1 else None
+    return "unconfigured", None
+
+
+def model_route(context, session):
+    """Resolve once per turn. Invalid personal selections never fall through to another key."""
     selection = selected_model(context, session)
-    result = {"model_id": selection, "options": options}
-    if not options and not selection:
+    if selection:
+        return "catalog", selection, None
+    mode, _ = _default_route([])
+    if mode != "catalog":
+        return mode, None, None if mode in {"fixture", "deepseek"} else "model"
+    options, candidates = _catalog_choices(context, session)
+    _, automatic = _default_route(options)
+    if automatic:
+        return mode, automatic, None
+    return mode, None, "choose" if options else ("tools" if candidates else "model")
+
+
+@router.get("/multiagent/model")
+def model_choices(request: Request, session=Depends(get_session)):
+    context = identity(request)
+    TurnBinding.bind(context, session)
+    options, candidates = _catalog_choices(context, session)
+    selection = selected_model(context, session)
+    mode, automatic = _default_route(options)
+    result = {"model_id": selection, "options": options, "default_mode": mode, "automatic_model_id": automatic}
+    if not options:
         sources = _setup_sources(context, session, candidates)
         if sources:
             result["setup"] = sources
@@ -156,23 +187,36 @@ def setup_tool_model(body: ToolModelSetup, request: Request, session=Depends(get
     return model_choices(request, session)
 
 
-def configuration(context, session):
-    selection = selected_model(context, session)
+def _credential(config):
+    from app.secrets import read_secret
+    from cryptography.fernet import InvalidToken
+    try:
+        key = read_secret(config.secret_ref)
+    except (OSError, ValueError, InvalidToken) as exc:
+        raise AppError("MODEL_CREDENTIAL_UNAVAILABLE", "暂时无法读取平台密钥，请管理员检查密钥存储", 503) from exc
+    if not key:
+        raise AppError("MODEL_CREDENTIAL_MISSING", "请在模型管理中更新平台密钥", 409)
+    return key
+
+
+def configuration(context, session, route=None):
+    mode, selection, reason = route or model_route(context, session)
     if selection:
         config = resolve_runtime_model(selection, context=context, session=session)
         if not compatible(config):
             raise AppError("MODEL_NOT_AVAILABLE", "当前主智能体模型不可用，请重新选择", 409)
-        from app.secrets import read_secret
-        key = read_secret(config.secret_ref)
-        if not key:
-            raise AppError("MODEL_CREDENTIAL_MISSING", "请在模型管理中更新平台密钥", 409)
-        return "deepseek", config.model, key, MESSAGES_ROOT
-    if os.environ.get("ZHANGPU_HARNESS_MODE") == "fixture":
-        return "fixture", "zhangpu-fixture", "local-fixture-only", f"http://127.0.0.1:{PORT}"
-    if os.environ.get("ZHANGPU_HARNESS_MODE") == "deepseek":
+        return "deepseek", config.model, _credential(config), MESSAGES_ROOT, (selection, config.config_version)
+    if mode == "fixture":
+        return "fixture", "zhangpu-fixture", "local-fixture-only", f"http://127.0.0.1:{PORT}", None
+    if mode == "deepseek":
         key = os.environ.get("ZHANGPU_HARNESS_DEEPSEEK_KEY")
         if key:
-            return "deepseek", os.environ.get("ZHANGPU_HARNESS_MODEL", DEFAULT_DEEPSEEK), key, MESSAGES_ROOT
+            return "deepseek", os.environ.get("ZHANGPU_HARNESS_MODEL", DEFAULT_DEEPSEEK), key, MESSAGES_ROOT, None
+        raise AppError("MODEL_CREDENTIAL_MISSING", "主智能体的启动配置缺少密钥，请联系管理员", 503)
+    if reason == "choose":
+        raise AppError("HARNESS_UNAVAILABLE", "有多个可用模型，请先选定主智能体模型", 409)
+    if reason == "tools":
+        raise AppError("HARNESS_UNAVAILABLE", "现有 DeepSeek 模型未开启工具调用，请先配置主智能体模型", 409)
     raise AppError("HARNESS_UNAVAILABLE", "Yai 主智能体尚未配置模型", 503)
 
 
@@ -223,14 +267,17 @@ def check_claims(answer, runs, projects, children, needs_review):
     if (any(key not in runs for key in re.findall(r"(?<![a-zA-Z0-9_])run_[a-zA-Z0-9_-]+", answer))
             or (not runs and (projects.searched or reuse_requested(projects.message) or reusable_request(projects.message)) and re.search(
                 r"已(?:经)?(?:成功)?(?:实际)?(?:发起|运行|提交|执行|试跑|创建|复用|调用)|"
-                r"(?:试跑|运行|执行|调用)(?:成功|完成|中)|(?:已建好|已生成草稿)|\b(?:submitted|executed|ran successfully)\b",
+                # Structured tool results can contain a submitted item count.
+                # Keep checking status values, prose, and every claimed run ID.
+                r'(?:试跑|运行|执行|调用)(?:成功|完成|中)|(?:已建好|已生成草稿)|'
+                r'\b(?:submitted(?!"\s*:\s*\d+\s*[,}])|executed|ran successfully)\b',
                 answer, re.I))):
         return "本轮没有对应的项目运行回执，无法确认已运行。请查看项目运行记录核实。"
     return answer
 
 
 async def execute(task, context, model_config, run_id, binding):
-    mode, model, key, endpoint = model_config
+    mode, model, key, endpoint, model_pin = model_config
     if ACTIVE.locked():
         yield frame({"event": "error", "message": "主智能体当前繁忙，请稍后再试。"})
         return
@@ -246,7 +293,7 @@ async def execute(task, context, model_config, run_id, binding):
         evidence = []
         delegated_runs = set()
         extensions = ExtensionTurn(binding, run_id)
-        projects = ProjectTurn(binding, task.message)
+        projects = ProjectTurn(binding, task.message, model_pin=model_pin)
         tables = TableBindings(task.message)
         needs_review = review_requested(task.message)
         tool_requests = []
@@ -548,24 +595,24 @@ async def execute(task, context, model_config, run_id, binding):
 
 @router.get("/multiagent/status")
 def status(request: Request, session=Depends(get_session)):
-    binding = TurnBinding.bind(identity(request), session)
-    ready = runtime_ready()
     context = identity(request)
-    selection = selected_model(context, session)
-    mode = "catalog" if selection else os.environ.get("ZHANGPU_HARNESS_MODE", "unconfigured")
-    state = {"mode": mode, "scope_epoch": binding.digest}
-    if not ready:
+    binding = TurnBinding.bind(context, session)
+    state = {"mode": _default_route([])[0], "scope_epoch": binding.digest}
+    if not runtime_ready():
         return {**state, "available": False, "reason": "runtime"}
-    if selection:
-        try:
-            available = compatible(resolve_runtime_model(selection, context=context, session=session))
-        except AppError as exc:
-            if exc.status_code not in {403, 404, 409, 422, 503}:
-                raise
-            available = False
-    else:
-        available = mode == "fixture" or (mode == "deepseek" and bool(os.environ.get("ZHANGPU_HARNESS_DEEPSEEK_KEY")))
-    return {**state, "available": bool(available), **({} if available else {"reason": "model"})}
+    try:
+        route = model_route(context, session)
+        state["mode"], _, reason = route
+        if reason:
+            return {**state, "available": False, "reason": reason}
+        # Check the same local prerequisites as submission. No inference or network probe.
+        configuration(context, session, route)
+    except AppError as exc:
+        if exc.status_code not in {403, 404, 409, 422, 503}:
+            raise
+        reason = "credential" if exc.code.startswith("MODEL_CREDENTIAL_") else "selection"
+        return {**state, "available": False, "reason": reason}
+    return {**state, "available": True}
 
 
 @router.get("/multiagent/agents")
@@ -578,10 +625,10 @@ def agents(request: Request, session=Depends(get_session)):
 @router.post("/multiagent/tasks")
 def start(task: Task, request: Request, session=Depends(get_session)):
     context = identity(request)
-    config = configuration(context, session)
+    binding = TurnBinding.bind(context, session)
     if not runtime_ready():
         raise AppError("HARNESS_UNAVAILABLE", "DeepSeek Harness 运行时尚未安装", 503)
-    binding = TurnBinding.bind(context, session)
+    config = configuration(context, session)
     run_id = secrets.token_hex(12)
     audit(session, context, "harness.requested", "harness_task", run_id, {
         "mode": config[0],

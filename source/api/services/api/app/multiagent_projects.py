@@ -192,17 +192,19 @@ def _validate_template(plan, message):
         raise AppError("PROJECT_PLAN_INVALID", "草稿只应保存通用规则，请移除本次原文、个人信息或凭据。", 422)
 
 
-def _model(context, session):
+def _model(context, session, model_pin=None):
     """Use the chosen catalog model, or its matching approved instance model."""
-    from app.multiagent import PORT, DEFAULT_DEEPSEEK, selected_model
-    preferred = selected_model(context, session)
+    from app.multiagent import PORT, DEFAULT_DEEPSEEK, compatible, model_route
+    if model_pin:
+        preferred, version = model_pin
+    else:
+        mode, preferred, _ = model_route(context, session)
+        version = None
     if preferred:
-        from app.multiagent import compatible
-        selected = resolve_runtime_model(preferred, context=context, session=session)
+        selected = resolve_runtime_model(preferred, context=context, session=session, expected_version=version)
         if not compatible(selected):
             raise AppError("PROJECT_MODEL_REQUIRED", "主智能体模型的能力已发生变化，请重新选择。", 409)
         return selected
-    mode = os.environ.get("ZHANGPU_HARNESS_MODE")
     candidates = []
     for entry in usable_catalog(session, context)["items"]:
         config = resolve_runtime_model(entry["id"], context=context, session=session)
@@ -258,12 +260,12 @@ def _row(session, context, kind, key):
     return sharing.asset_row(session, kind, key, context.tenant_id, context.workspace_id)
 
 
-def _create(plan, session, context):
+def _create(plan, session, context, model_pin=None):
     from app.user_variables import validate_references
     from app.workflow_events import validate_bindings
     require_permission(context, session, "page.ai")
     require_execute(session, context)
-    wf = _graph(plan, _model(context, session))
+    wf = _graph(plan, _model(context, session, model_pin))
     validate_references(wf, context, session)
     graph = wf.model_dump(mode="json")
     validate_bindings(session, context, graph)
@@ -372,8 +374,9 @@ def _projects(session, context):
 
 class ProjectTurn:
     """Keep choices and run receipts bound to this authenticated conversation turn."""
-    def __init__(self, binding, message):
+    def __init__(self, binding, message, *, model_pin=None):
         self.binding = binding
+        self.model_pin = model_pin
         self.message = message
         self.seen = {}
         self.searched = False
@@ -448,7 +451,7 @@ class ProjectTurn:
                         result["reason"] = "本轮未确认新建和试跑意图。请仅分析，或请用户明确是否需要可复用的私有草稿。"
                 if result["can_create"]:
                     try:
-                        _model(context, session)
+                        _model(context, session, self.model_pin)
                     except AppError as exc:
                         if exc.status_code not in (403, 404, 409, 422, 503):
                             raise
@@ -483,7 +486,7 @@ class ProjectTurn:
                                    or (p.purpose and _normal(p.purpose) == _normal(args.purpose))]
                         if matches:
                             raise AppError("PROJECT_EXISTS", "已有同名或同用途项目，请查找并复用或请用户区分。", 409)
-                        key = _create(args, session, context)
+                        key = _create(args, session, context, self.model_pin)
                         asset = _draft(session, context, args.kind, key)
                         created = True
                     else:

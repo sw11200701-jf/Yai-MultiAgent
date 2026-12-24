@@ -33,7 +33,18 @@ def exercise(home):
         def choices(client):
             return body(client.get("/api/v1" + route), 200)
 
+        def state(client, ready=True):
+            with patch("app.multiagent.runtime_ready", return_value=ready):
+                return body(client.get("/api/v1/multiagent/status"), 200)
+
+        def select(client, key):
+            csrf = body(client.get("/api/v1/auth/csrf"), 200)["csrf_token"]
+            return body(client.put("/api/v1" + route, json={"model_id": key},
+                                    headers={"Origin": ORIGIN, "X-CSRF-Token": csrf}), 200)
+
         assert not choices(admin).get("setup")
+        assert state(admin)["reason"] == "model"
+        assert state(admin, False)["reason"] == "runtime"
         provider = body(post(admin, "/model-providers", {
             "name": "Test provider", "base_url": "https://api.deepseek.com/v1",
             "auth_type": "api_key", "api_key": secrets.token_urlsafe(34), "timeout_seconds": 60,
@@ -49,6 +60,7 @@ def exercise(home):
 
         original = profiles()
         candidate, = choices(admin)["setup"]
+        assert state(admin)["reason"] == "tools" and not choices(admin)["automatic_model_id"]
         assert set(candidate) == {"id", "name", "platform", "version"} and candidate["id"] in original
         assert not choices(member).get("setup")
         payload = {"source_id": candidate["id"], "version": candidate["version"], "confirm_workspace_use": True}
@@ -72,6 +84,26 @@ def exercise(home):
         assert len(after) == 3 and all(after[key] == value for key, value in original.items())
         assert after[selected]["capabilities"]["tools"] and not after[selected]["capabilities"]["reasoning_profile"]
         assert after[selected]["visibility"] == "public" and after[selected]["provider_id"] == provider["id"]
+        assert state(admin)["available"]
+        assert state(member)["available"] and choices(member)["automatic_model_id"] == selected
+        assert not choices(member)["model_id"]  # Automatic mode never rewrites a preference.
+        select(admin, None)
+        assert state(admin)["available"] and choices(admin)["automatic_model_id"] == selected
+        with patch("app.secrets.read_secret", return_value=None):
+            assert state(admin)["reason"] == "credential"
+        with patch("app.multiagent.selected_model", return_value="deleted"):
+            assert state(admin)["reason"] == "selection"
+        with patch.dict(os.environ, ZHANGPU_HARNESS_MODE="fixture"):
+            assert state(admin)["mode"] == "fixture" and not choices(admin)["automatic_model_id"]
+        with patch.dict(os.environ, ZHANGPU_HARNESS_MODE="deepseek", ZHANGPU_HARNESS_DEEPSEEK_KEY=""):
+            assert state(admin)["reason"] == "credential"
+        body(post(admin, path, {"name": "Second profile", "model_name": "deepseek-flash",
+                                "capabilities": {"tools": True}}), 201)
+        assert not choices(admin)["automatic_model_id"] and state(admin)["reason"] == "choose"
+        assert post(admin, "/multiagent/tasks", {"message": "test"}).status_code in (409, 503)
+        select(admin, selected)
+        assert state(admin)["available"] and state(member)["reason"] == "choose"
+        print("PASS single authorized model, priority, ambiguity, missing secret, unavailable runtime, no cross-account selection")
         print("PASS setup eligibility, consent, stale version, authorization, rollback, deduplication and model preservation")
 
 

@@ -1,8 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Alert, Button, Input, Space, Tag, Tooltip } from 'antd';
-import { ArrowUpOutlined, BookOutlined, ControlOutlined, DatabaseOutlined, NodeIndexOutlined, ShopOutlined } from '@ant-design/icons';
+import { useEffect, useRef, useState } from 'react';
+import { Alert, Button, Input, Space, Tag } from 'antd';
 import { currentIdentityEpoch, request, send as post, type Json } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import { runHref } from '@/lib/run-links';
@@ -107,18 +106,17 @@ function ProjectResult({ receipt, settled }: { receipt: ProjectReceipt; settled:
 type Approval = { id: string; name: string; arguments: Json };
 type Turn = { question: string; progress: string[]; answer?: string; model?: string; sources?: Source[]; error?: string; approvals?: Approval[]; project?: ProjectReceipt; notes?: string[] };
 
-const starters = [
-  {icon:<BookOutlined/>, title:'查阅知识库', text:'请从知识库查找与这件事相关的最新规定，列出需要满足的条件，并附上出处。\n我要核对的事项是'},
-  {icon:<DatabaseOutlined/>, title:'分析表格', text:'请先查看可用的数据表和字段，核对统计口径，再汇总数据并标出异常项。\n要分析的数据和时间范围是'},
-  {icon:<NodeIndexOutlined/>, title:'创建每周助手', text:'每周我都要把会议纪要整理为待办。请先查找现有助手，找不到就创建私有智能体草稿并试跑。列出负责人、事项和截止时间，缺失信息标为待确认，暂不发布。\n会议纪要：'},
-];
-export default function MultiagentChat({options,canConfigure=false}:{options?:ReactNode;canConfigure?:boolean}={}) {
-  const composer=useRef<HTMLFormElement>(null);
-  function startWith(text:string){
-    if(question||busy)return;
-    setQuestion(text);
-    requestAnimationFrame(()=>{const input=composer.current?.querySelector('textarea');input?.focus();input?.setSelectionRange(text.length,text.length);});
-  }
+const modelIssue:Record<string,string>={
+  runtime:'主智能体运行服务未就绪，请联系管理员检查安装。',
+  tools:'已找到 DeepSeek，但现有模型未开启工具调用。',
+  choose:'有多个可用模型，请为主智能体选择一个。',
+  credential:'主智能体无法读取密钥，请管理员检查模型平台或启动设置。',
+  selection:'原来选择的模型已停用或不可用，请重新选择。',
+  model:'暂未找到已授权、支持工具调用的 DeepSeek 官方模型。',
+};
+export default function MultiagentChat({canConfigure=false, onSetup, revision=0, onBusy}:{
+  canConfigure?:boolean; onSetup?:()=>void; revision?:number; onBusy?:(value:boolean)=>void;
+}={}) {
   const [status, setStatus] = useState<Json>();
   const [question, setQuestion] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -126,6 +124,7 @@ export default function MultiagentChat({options,canConfigure=false}:{options?:Re
   const [busy, setBusy] = useState(false);
   const run = useRef<AbortController | null>(null);
   const scope = useRef<string | undefined>(undefined);
+  useEffect(()=>{onBusy?.(busy);},[busy,onBusy]);
 
   async function decide(id: string, approved: boolean) {
     try {
@@ -176,10 +175,10 @@ export default function MultiagentChat({options,canConfigure=false}:{options?:Re
       controller.abort();
       run.current?.abort();
     };
-  }, []);
+  }, [revision]);
 
   async function send() {
-    if (!question.trim() || run.current) return;
+    if (!status?.available || !question.trim() || run.current) return;
     const controller = new AbortController();
     run.current = controller;
     const epoch = currentIdentityEpoch();
@@ -256,16 +255,24 @@ export default function MultiagentChat({options,canConfigure=false}:{options?:Re
     }
   }
 
-  return <section className="yai-chat" aria-label="主智能体">
+  return <section className="panel yai-chat" aria-label="主智能体">
+    <h2>主智能体</h2>
+    {canConfigure && <Space wrap>
+      <a href="?page=extensions&tab=model">配置主智能体模型</a>
+      <a href="?page=extensions&tab=market">插件市场</a>
+    </Space>}
+    <p>直接输入问题。主智能体会在你的权限范围内查找资料、查询数据和调用智能体。</p>
     {status?.mode === 'fixture' && <Alert showIcon type="info" message="合成模型演示"
       description="可用演示资料试问「核对报销规则，并汇总合成报销台账的金额」。" />}
-    {status && !status.available && <Alert type="info" showIcon
-      message={status.reason==='runtime'?'主智能体服务还未就绪，请联系管理员检查运行环境。':canConfigure?'选择一个支持工具调用的 DeepSeek 模型，即可开始对话。':'请联系管理员配置主智能体模型，或选择已发布的项目。'}
-      action={canConfigure && status.reason!=='runtime' && <Button type="primary" href="?page=extensions&tab=model">配置主智能体模型</Button>}/>}
+    {status && !status.available && <Alert type="warning" showIcon
+      message={modelIssue[status.reason]||modelIssue.model}
+      description={!canConfigure && !['runtime','credential'].includes(status.reason) ? '请联系管理员配置模型，也可以先选择已发布的项目。' : undefined}
+      action={canConfigure && onSetup && status.reason!=='runtime' && <Button onClick={onSetup}>
+        {status.reason==='tools'?'使用已有平台':'选择模型'}</Button>}/>}
     {error && <Alert type="error" showIcon message={error} />}
     <div role="log" aria-label="主智能体对话" aria-live="polite">
       {turns.map((turn, index) => <article key={index}>
-        <p className="yai-question">{turn.question}</p>
+        <p className="yai-question"><strong>你</strong> · {turn.question}</p>
         <Space className="yai-process" wrap size={[4, 6]}>
           {turn.model && <Tag color="blue" bordered={false}>DeepSeek · {turn.model}</Tag>}
           {[...new Set(turn.progress)].map(step => <Tag key={step}>{step}</Tag>)}
@@ -298,27 +305,17 @@ export default function MultiagentChat({options,canConfigure=false}:{options?:Re
         {turn.error && <Alert type="error" showIcon message={turn.error} />}
       </article>)}
     </div>
-    <form className="yai-prompt" ref={composer} onSubmit={event=>{event.preventDefault();if(status?.available&&!busy&&question.trim())void send();}}>
-      <Input.TextArea aria-label="向主智能体提问" placeholder={turns.length?'接着提问，或输入下一个任务':'输入任务，或粘贴需要处理的材料…'} value={question}
+    <form onSubmit={event=>{event.preventDefault();void send();}}>
+      <Input.TextArea aria-label="向主智能体提问" placeholder={turns.length?'接着提问，或输入下一个任务':'输入问题，或告诉主智能体你要完成的任务'} value={question}
         maxLength={3000} autoSize={{minRows:3,maxRows:8}} onChange={event=>setQuestion(event.target.value)}
         onKeyDown={event=>{if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)&&!event.nativeEvent.isComposing){
           event.preventDefault();if(!busy&&question.trim()&&status?.available)void send();
         }}}/>
-      <div className="yai-prompt-controls">
-        {options}
-        {canConfigure&&<span className="yai-tools">
-          <Tooltip title="配置主智能体模型"><a href="?page=extensions&tab=model" aria-label="配置主智能体模型"><ControlOutlined/></a></Tooltip>
-          <Tooltip title="插件市场"><a href="?page=extensions&tab=market" aria-label="插件市场"><ShopOutlined/></a></Tooltip>
-        </span>}
-        <span className="yai-prompt-limit" aria-live="polite">{question.length>2400?question.length+' / 3000':''}</span>
-        <Button htmlType="submit" aria-label="发送" title="发送 (Ctrl + Enter)" type="primary" icon={<ArrowUpOutlined/>} loading={busy} disabled={!status?.available||!question.trim()}>发送</Button>
-      </div>
+      <Space style={{marginTop:12}}>
+        <Button htmlType="submit" aria-label="发送" title="发送 (Ctrl + Enter)" type="primary" loading={busy} disabled={!status?.available||!question.trim()}>发送</Button>
+        {question.length>2400 && <span aria-live="polite">{question.length} / 3000</span>}
+      </Space>
     </form>
-
-    {!turns.length&&!question&&!busy&&status?.available&&<div className="yai-starters" aria-label="示例任务">
-      {starters.map(row=><button key={row.title} type="button" onClick={()=>startWith(row.text)}>{row.icon}{row.title}</button>)}
-    </div>}
-    {!turns.length&&status?.available&&<p className="yai-draft-hint">可复用的任务可以先试跑私有草稿，发布由你确认。</p>}
   </section>;
 }
 

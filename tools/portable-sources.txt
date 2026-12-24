@@ -370,6 +370,7 @@ source/web/apps/web/components/chat-composer.tsx
 source/web/apps/web/components/chunk-excel-export.tsx
 source/web/apps/web/components/committed-window-preview.tsx
 source/web/apps/web/components/console.tsx
+source/web/apps/web/components/conversation-composer.tsx
 source/web/apps/web/components/customer-chunk-card.tsx
 source/web/apps/web/components/data-access-panel.tsx
 source/web/apps/web/components/data-center.tsx
@@ -504,6 +505,7 @@ source/web/apps/web/lib/builtin-agents.ts
 source/web/apps/web/lib/chat-message.ts
 source/web/apps/web/lib/chunk-excel-export.ts
 source/web/apps/web/lib/conversation-home.ts
+source/web/apps/web/lib/conversation-inputs.ts
 source/web/apps/web/lib/data-grant-view.ts
 source/web/apps/web/lib/data-route.ts
 source/web/apps/web/lib/design-tokens.ts
@@ -588,6 +590,7 @@ source/web/apps/web/next-env.d.ts
 source/web/apps/web/next.config.ts
 source/web/apps/web/package-lock.json
 source/web/apps/web/package.json
+source/web/apps/web/tests/conversation-inputs.test.cjs
 source/web/apps/web/tests/dsh-native-market.test.cjs
 source/web/apps/web/tests/multiagent-native-chat.test.cjs
 source/web/apps/web/tests/openapi-import.test.cjs

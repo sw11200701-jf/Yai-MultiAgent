@@ -101,6 +101,11 @@ for bad, other in ((damaged, None), (damaged, original.replace("325", "525")),
 turn = ProjectTurn(None, "每周都要整理")
 assert "run_invented" not in check_claims("运行编号run_invented", set(), turn, set(), False)
 assert "没有对应" in check_claims("已成功创建并运行", set(), turn, set(), False)
+sample_count = '{"submitted": 3, "unique": 2, "repeated": ["A01"]}'
+assert check_claims(sample_count, set(), turn, set(), False) == sample_count
+for unsupported in ('Submitted the workflow', '{"status":"submitted"}', '{"submitted":true}',
+                    '{"submitted": 3, "run":"run_invented"}', sample_count + ' 已运行工作流'):
+    assert "没有对应" in check_claims(unsupported, set(), turn, set(), False)
 assert "不能确认" in check_claims("已完成核对", set(), turn, set(), True)
 receipt = {"run_id": "run_only"}
 assert project_answer(receipt, {"id": "run_only", "status": "succeeded", "outputs": {"text": "27 万元"}}) == "27 万元"

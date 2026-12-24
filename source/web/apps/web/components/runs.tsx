@@ -106,7 +106,7 @@ export default function Runs({onNavigate}:{onNavigate?:(page:string)=>unknown}={
     />
     <ErrorBanner error={error}/>
     {!selected && <section className="panel">
-      <div className="panel-heading yai-run-count"><h2>运行列表</h2><small>{listLoading ? '正在读取' : listReady ? `${runs.length} 次运行` : '记录未能读取'}</small></div>
+      <div className="panel-heading"><h2>运行记录</h2><small>{listLoading ? '正在读取' : listReady ? `${runs.length} 次运行` : '记录未能读取'}</small></div>
       <RunDirectory runs={runs} scope={scope} assetName={assetName}
         loading={listLoading || loading} ready={listReady}/>
     </section>}
