@@ -1,5 +1,6 @@
 'use client';
 
+import {useDraftDialog} from './form-guide';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {Alert, Button, Card, Col, Empty, Input, Modal, Pagination, Row, Select, Space, Spin, Tag} from 'antd';
 import {request} from '@/lib/api';
@@ -21,6 +22,7 @@ function AccessDialog({name, close, saved}: {name: string; close: () => void; sa
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
+  const draft=useDraftDialog(true,saving,'插件调用权限',close);
   const savingRef = useRef(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -48,7 +50,7 @@ function AccessDialog({name, close, saved}: {name: string; close: () => void; sa
     }
   }
   return <Modal open title={'调用权限 · ' + name} okText="保存权限" cancelText="取消"
-    onOk={save} onCancel={() => {if (!savingRef.current) close();}} confirmLoading={saving}
+    onOk={save} onCancel={draft.close} confirmLoading={saving}
     okButtonProps={{disabled: !access}} cancelButtonProps={{disabled: saving}} closable={!saving}
     keyboard={!saving} maskClosable={!saving}>
     <p>所选角色和成员均可使用此插件。清空两项后，仅超级管理员可调用。</p>
@@ -58,10 +60,10 @@ function AccessDialog({name, close, saved}: {name: string; close: () => void; sa
     {access && <Space direction="vertical" style={{width: '100%'}}>
       <div>允许调用的角色<Select aria-label="允许调用的角色" mode="multiple" showSearch allowClear optionFilterProp="label"
         style={{width: '100%'}} placeholder="选择角色" options={access.roles} value={access.role_ids} disabled={saving}
-        onChange={role_ids => setAccess({...access, role_ids})}/></div>
+        onChange={role_ids => {draft.mark();setAccess({...access, role_ids});}}/></div>
       <div>允许调用的成员<Select aria-label="允许调用的成员" mode="multiple" showSearch allowClear optionFilterProp="label"
         style={{width: '100%'}} placeholder="选择成员" options={access.members} value={access.member_ids} disabled={saving}
-        onChange={member_ids => setAccess({...access, member_ids})}/></div>
+        onChange={member_ids => {draft.mark();setAccess({...access, member_ids});}}/></div>
     </Space>}
   </Modal>;
 }
@@ -186,7 +188,7 @@ export default function NativeMarket(){
       okText={confirmation&&(confirmation.type==='uninstall'?'确认卸载':'信任并'+operations[confirmation.type])}
       onOk={()=>confirmation&&perform(confirmation)} onCancel={()=>{if(!locked.current)setConfirmation(undefined);}}>
       {confirmation&&<><p><strong>{confirmation.name}</strong> · {confirmation.version}</p>
-        <p>{confirmation.type==='uninstall'?'卸载后，新对话将无法加载此插件。':'此插件包含可执行代码。启用后，它会在本机 Harness 进程中运行，具有该进程的系统权限。请核对插件来源与版本。'}</p>
+        <p>{confirmation.type==='uninstall'?'卸载后，新对话将无法加载此插件。':'插件会在运行主智能体的电脑或服务器上执行代码，拥有与该服务相同的系统权限。请先确认来源和版本可信。'}</p>
         {confirmation.type==='install'&&<p>安装完成后默认停用。</p>}
       </>}
     </Modal>

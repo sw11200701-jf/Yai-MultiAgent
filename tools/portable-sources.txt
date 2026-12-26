@@ -340,6 +340,7 @@ source/web/apps/web/app/layout.tsx
 source/web/apps/web/app/not-found.tsx
 source/web/apps/web/app/page.tsx
 source/web/apps/web/app/studio.css
+source/web/apps/web/app/workspace.css
 source/web/apps/web/components/account-data-access.tsx
 source/web/apps/web/components/accounts.tsx
 source/web/apps/web/components/agent-data-resources.tsx
@@ -347,6 +348,8 @@ source/web/apps/web/components/agent-document-tools.tsx
 source/web/apps/web/components/agent-parameter-editor.tsx
 source/web/apps/web/components/agents.tsx
 source/web/apps/web/components/answer-body.tsx
+source/web/apps/web/components/answer-sources.tsx
+source/web/apps/web/components/answer-tools.tsx
 source/web/apps/web/components/api-documentation.module.css
 source/web/apps/web/components/api-documentation.tsx
 source/web/apps/web/components/application-api-basic-form.tsx
@@ -387,6 +390,7 @@ source/web/apps/web/components/dsh-native-market.tsx
 source/web/apps/web/components/extension-center.tsx
 source/web/apps/web/components/field-editor.tsx
 source/web/apps/web/components/finance-import.tsx
+source/web/apps/web/components/form-guide.ts
 source/web/apps/web/components/harness-settings.tsx
 source/web/apps/web/components/home-workspace.tsx
 source/web/apps/web/components/image-evidence-review.tsx
@@ -409,6 +413,7 @@ source/web/apps/web/components/plugin-curl-import.module.css
 source/web/apps/web/components/plugin-curl-import.tsx
 source/web/apps/web/components/providers.tsx
 source/web/apps/web/components/publication-access-check.tsx
+source/web/apps/web/components/result-content.tsx
 source/web/apps/web/components/role-resource-policy.tsx
 source/web/apps/web/components/roles.tsx
 source/web/apps/web/components/run-answer.tsx
@@ -430,6 +435,9 @@ source/web/apps/web/components/shared.tsx
 source/web/apps/web/components/skill-library.tsx
 source/web/apps/web/components/slicing-recipe-settings.tsx
 source/web/apps/web/components/space-role-editor.tsx
+source/web/apps/web/components/table-import.tsx
+source/web/apps/web/components/task-choice.tsx
+source/web/apps/web/components/task-sources.tsx
 source/web/apps/web/components/tool-binding.tsx
 source/web/apps/web/components/tool-catalog-details.tsx
 source/web/apps/web/components/tool-catalog.tsx

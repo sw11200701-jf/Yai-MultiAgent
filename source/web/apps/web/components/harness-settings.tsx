@@ -11,6 +11,8 @@ export function HarnessModel({onManage,onApplied}:{onManage:()=>void;onApplied?:
   const [data,setData]=useState<Models>(), [busy,setBusy]=useState(false), [error,setError]=useState('');
   const [saved,setSaved]=useState(false), [source,setSource]=useState('');
   const pending=useRef(false);
+  const [attempt,setAttempt]=useState(0);
+  const recheck=<Button disabled={busy} onClick={()=>{setSaved(false);setData(undefined);setError('');setSource('');setAttempt(v=>v+1);}}>刷新可用模型</Button>;
   const choices=data?.setup||[];
   const selected=choices.find(item=>item.id===source)||choices[0];
   const automatic=data?.options.find(m=>m.id===data.automatic_model_id);
@@ -21,7 +23,7 @@ export function HarnessModel({onManage,onApplied}:{onManage:()=>void;onApplied?:
     const ctrl=new AbortController();
     request<Models>('/multiagent/model',{signal:ctrl.signal}).then(setData).catch(e=>{if(!ctrl.signal.aborted)setError(errorMessage(e));});
     return ()=>ctrl.abort();
-  },[]);
+  },[attempt]);
   async function change(id:string){
     if(pending.current)return;
     pending.current=true;setBusy(true);setError('');setSaved(false);
@@ -59,7 +61,7 @@ export function HarnessModel({onManage,onApplied}:{onManage:()=>void;onApplied?:
       <div>新模型在本空间公开。有权限的成员可使用，只有一个可用模型时会自动选用。配置不调用模型，提问可能产生费用。</div>
       <Space wrap>
         <Button type="primary" loading={busy} onClick={setup}>新建并使用</Button>
-        <Button disabled={busy} onClick={onManage}>管理模型与密钥</Button>
+        <Button disabled={busy} onClick={onManage}>管理模型与密钥</Button>{recheck}
       </Space>
     </div> : <>
     <Space wrap><label htmlFor="harness-model">我的主智能体模型</label>
@@ -68,10 +70,10 @@ export function HarnessModel({onManage,onApplied}:{onManage:()=>void;onApplied?:
         {value:'',label:defaultLabel,disabled:!automatic && !['fixture','deepseek'].includes(data?.default_mode||'')},
         ...(data?.model_id&&!data.options.some(m=>m.id===data.model_id)?[{value:data.model_id,label:'原模型已不可用',disabled:true}]:[]),
         ...(data?.options||[]).map(m=>({value:m.id,label:m.name+' · '+m.platform}))]}/>
-    <Button disabled={busy} onClick={onManage}>管理模型与密钥</Button></Space>
-    <p>主智能体可直接使用已授权的 DeepSeek 模型。只有一个合适的模型时会自动选择，更改从下一次提问生效。</p>
+    <Button disabled={busy} onClick={onManage}>管理模型与密钥</Button>{recheck}</Space>
+    <p>主智能体会自动使用唯一可用的 DeepSeek 模型。有多个时，请选择一个。修改后从下一次提问开始使用。</p>
     {data && !data.options.length && !['fixture','deepseek'].includes(data.default_mode||'') && <Alert showIcon type="info" message="暂无可选主模型"
-      description="请在模型管理中核对官方服务地址、密钥、模型启用状态、使用授权和工具调用能力。若当前模型专用于公开推理或融资工作流，可另建支持工具调用的模型，保留原有配置。"/>}
+      description="请先在“模型管理”打开 DeepSeek 平台，添加并启用支持工具调用的模型。确认账号有使用权限后，回到这里刷新。已有工作流可以继续使用原模型。"/>}
     </>}</section>;
 }
 

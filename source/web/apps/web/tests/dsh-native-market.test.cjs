@@ -42,6 +42,10 @@ async function openMarket({canManage = true, failInstallation = false, installed
   }
   const Component = load('components/dsh-native-market.tsx', {
     antd: {...ui, Card: host('ui-Card'), Col: host('ui-Col'), Row: host('ui-Row')},
+    './form-guide':load('components/form-guide.ts',{
+      antd:ui,
+      './workflow-studio/use-leave-confirmation':load('components/workflow-studio/use-leave-confirmation.ts')
+    },{window:new EventTarget()}),
     '@/lib/api': {request},
     '@/lib/errors': load('lib/errors.ts'),
   }).default;

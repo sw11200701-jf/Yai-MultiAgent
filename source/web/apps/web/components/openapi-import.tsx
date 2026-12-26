@@ -1,4 +1,5 @@
 'use client';
+import {useDraftDialog} from './form-guide';
 import {useRef, useState} from 'react';
 import {Alert, App, Button, Checkbox, Collapse, Form, Modal, Select, Space} from 'antd';
 import {request, send} from '@/lib/api';
@@ -18,6 +19,8 @@ export default function OpenApiImport({connections, onPublished}: {
   const [saved, setSaved] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [uncertain,setUncertain]=useState(false);
+  const draft=useDraftDialog(open,busy,'导入设置',()=>setOpen(false),()=>!saved&&!uncertain&&!!(preview||connection));
   async function read(file: File) {
     setError('');
     setBusy(true);
@@ -32,7 +35,7 @@ export default function OpenApiImport({connections, onPublished}: {
     finally {setBusy(false);}
   }
   async function confirm() {
-    if (!preview || !connection || busy) return;
+    if (!preview || !connection || busy||uncertain||!selected.length) return;
     setError('');
     setBusy(true);
     try {
@@ -49,21 +52,22 @@ export default function OpenApiImport({connections, onPublished}: {
         const data = await send('/plugins', openApiDraft(preview, selected, connection));
         setSaved(data.id);
       }
-    } catch (e) {setError(errorMessage(e));}
+    } catch (e) {if((e as any)?.writeUnconfirmed)setUncertain(true);setError(errorMessage(e));}
     finally {setBusy(false);}
   }
   return <>
     <Button onClick={() => {
-      setOpen(true); setPreview(undefined); setConnection(undefined); setSelected([]); setSaved(''); setError('');
+      setOpen(true);setUncertain(false); setPreview(undefined); setConnection(undefined); setSelected([]); setSaved(''); setError('');
     }}>导入 OpenAPI</Button>
     <Modal open={open} width={700} title="导入 OpenAPI 插件" confirmLoading={busy} onOk={confirm}
-      okText={saved ? '发布插件' : '创建插件草稿'} cancelText={saved ? '保留草稿并关闭' : '取消'}
-      okButtonProps={{disabled: !connection || !selected.length || busy}} onCancel={() => {if (!busy) setOpen(false);}}>
-      <p>选择 OpenAPI 3.0 或 3.1 的 JSON 文件（最大 1 MiB）。请求地址和鉴权由所选平台连接提供。</p>
+      okText={saved ? '发布插件' : '创建插件草稿'} cancelText={uncertain?'关闭并核对':saved ? '保留草稿并关闭' : '取消'}
+      okButtonProps={{disabled: !connection || !selected.length || busy||uncertain}} maskClosable={false} onCancel={draft.close}>
+      <p>先选接口说明文件（OpenAPI 3.0 或 3.1 的 JSON，最大 1 MiB），再选择服务连接和需要的接口。创建草稿不会发布，也不会发出接口请求。</p>
       {error && <Alert showIcon type="error" message={error}/>}
       {saved && <Alert showIcon type="success" message="插件草稿已创建，可立即发布或保留草稿。"/>}
       <Space direction="vertical" style={{width:'100%'}}>
-        <Button disabled={busy || !!saved} onClick={() => input.current?.click()}>{preview ? '重新选择文件' : '选择 JSON 文件'}</Button>
+         {(!connections.length||uncertain)&&<p className="hint">{uncertain?'请在插件列表查看上一次操作的结果。':'还没有服务连接。请先添加服务地址，回来刷新调用设置。'} <a href="?page=plugins" target="_blank" rel="noopener noreferrer">打开插件与服务</a></p>}
+        <Button disabled={busy || !!saved||uncertain} onClick={() => input.current?.click()}>{preview ? '重新选择文件' : '选择 JSON 文件'}</Button>
         <input hidden ref={input} type="file" accept=".json,application/json" onChange={e => {
           const file = e.currentTarget.files?.[0]; e.currentTarget.value = ''; if (file) void read(file);
         }}/>

@@ -67,7 +67,8 @@ export default function PublicationAccessCheck({path, version, onNavigate}: {
       }}>修改这把密钥的授权</Button>}
     </Space>
     {loadError && <><ErrorBanner error={loadError}/><Button onClick={() => setAttempt(v => v + 1)}>重新加载密钥</Button></>}
-    {!loading && !loadError && !keys.length && <p>当前没有可用密钥。<Button type="link" onClick={() => onNavigate('platform-access')}>前往创建密钥</Button></p>}
+    {!loading && !loadError && !keys.length && <p>当前没有可用密钥。<Button type="link" onClick={() => onNavigate('?'+new URLSearchParams({page:'platform-access',create:'1',
+       kind:version.source.kind,id:version.source.id,version:version.id,upload:upload?'1':'0'}))}>前往创建密钥</Button></p>}
     <ErrorBanner error={error}/>
     <div aria-live="polite">{result && <Alert showIcon style={{marginTop:12}}
       type={result.allowed ? 'success' : 'warning'}

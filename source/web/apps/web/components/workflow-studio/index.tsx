@@ -338,10 +338,10 @@ function Studio({ fileClient=workflowFileClient,onWorkflowImported,createOnOpen=
     }
   }
   const action = async (kind: 'save' | 'validate' | 'test' | 'publish', name?:string, audience?:Audience) => {
-    if((kind==='save'||kind==='publish')&&readOnly){setError('当前资源为只读权限');return;}
+    if((kind==='save'||kind==='publish')&&readOnly){setError('你可以查看这个流程。要保存或发布，请联系负责人开通编辑权限。');return;}
     if(kind==='test'&&(!executeAllowed||readOnly)){setError('当前资源没有草稿执行授权');return;}
     if((kind==='test'||kind==='publish')&&workflow?.ui?.dify_migration){setError('请先完成迁移检查');return;}
-    if(nodeDraftDirty){setError('请先保存节点配置或取消编辑，再操作整个工作流');return;}
+    if(nodeDraftDirty){setError('请先在节点设置顶部点「保存节点」或「取消」，再操作整个工作流。');return;}
     if (!workflow || busy || uploading || actionPending.current || runControlPending.current || kind === 'test' && isPendingRun(run)) return false; if (hasInvalid || kind === 'test' && hasInvalidTestInputs) { setError('请先修正尚未完成的输入'); return false; }
     actionPending.current = true;
     const snapshot = clone(workflow);if(name!==undefined)snapshot.name=name.trim(); const token = serial.current; const epoch = accountEpoch();
@@ -349,7 +349,7 @@ function Studio({ fileClient=workflowFileClient,onWorkflowImported,createOnOpen=
     setBusy(kind); setError(''); setGraphError(''); setGraphIssue(null); setNotice('');
     if (kind === 'test') { expectedTarget.current = null; setRunTab('results'); runStateVersion.current++; setRunWorkflow(snapshot); setTraces([]); setTraceError(''); setRun(null); setApprovals([]); setEvents([]); setRunError(''); setResultOpen(true); setResultNode(''); }
     try {
-      if (kind === 'publish' && (!canPublish || !audience)) throw new Error('请先保存流程并选择公开范围');
+      if (kind === 'publish' && (!canPublish || !audience)) throw new Error('先保存流程，再选择谁可以使用。');
       const envelope = kind === 'test' ? workflowMessageEnvelope(snapshot,message,embedded) : undefined;
       if(kind!=='save')await workflowApi.validate(snapshot);
       if (!current()) return;
@@ -358,11 +358,11 @@ function Studio({ fileClient=workflowFileClient,onWorkflowImported,createOnOpen=
         saved = {...await workflowApi.save(snapshot), publication:snapshot.publication, access:snapshot.access}; if (!current()) return;
         clearHistory(); setWorkflow(saved); setBaseline(JSON.stringify(saved));
         if (embedded) { if (!agentId || !saved.id) throw new Error('缺少智能体或画布标识'); if (linkedId !== saved.id) { await workflowApi.bind(agentId, saved.id); if (!current()) return; setLinkedId(saved.id); } }
-        setNotice(embedded ? '画布已保存并关联此智能体' : '已保存到服务器');
+        setNotice(embedded ? '画布已保存并关联此智能体' : '草稿已保存。发布后，工作台才会使用本次修改。');
         if (embedded && saved.id && saved.id !== workflowId) onWorkflowChange?.(saved.id);
         if(!embedded){if(saved.id)onWorkflowChange?.(saved.id);void refreshList().catch(e=>setError(messageOf(e)));}
       }
-      if (kind === 'validate' && current()) setNotice('服务端校验通过');
+      if (kind === 'validate' && current()) setNotice('流程检查通过。可以点「试运行」看看实际结果。');
       if (kind === 'publish' && audience) {
         if (embedded) {
           if (!onPublish) throw new Error('请从智能体工作室发布');
@@ -386,7 +386,7 @@ function Studio({ fileClient=workflowFileClient,onWorkflowImported,createOnOpen=
           }
         }
       }
-      if (kind === 'test') { if (!legacy && !registry) throw new Error('能力目录未连接，不能运行v2流程'); const unavailable = snapshot.nodes.filter(n => registry?.items.find(d => d.type === n.type)?.status === 'unavailable'); if (unavailable.length) throw new Error('包含未开放节点：' + unavailable.map(n => n.id).join('、')); if (!current()) return;
+      if (kind === 'test') { if (!legacy && !registry) throw new Error('请先刷新节点目录，加载完成后再试运行。'); const unavailable = snapshot.nodes.filter(n => registry?.items.find(d => d.type === n.type)?.status === 'unavailable'); if (unavailable.length) throw new Error('包含未开放节点：' + unavailable.map(n => n.ui?.label||registry?.items.find(d=>d.type===n.type)?.label||n.id).join('、')); if (!current()) return;
         const runInputs = inputDefaults(snapshot.input_schema || {}, testInputs);
         const fileFields = difyFileInputs(snapshot);
         const missing = fileFields.find(field => field.required && !runInputs[field.name]);
@@ -394,7 +394,7 @@ function Studio({ fileClient=workflowFileClient,onWorkflowImported,createOnOpen=
         const message = difyFileMessage(snapshot, runInputs) || envelope;
         const runPrompt = !fileFields.length ? prompt : (prompt.trim() || '运行导入的工作流');
         const created = legacy ? await workflowApi.run(snapshot, runInputs, query, runPrompt) : await workflowApi.debugRun({ workflow: snapshot, ...(embedded && agentId ? { agent_id: agentId } : {}), revision: `studio-${session}-${Date.now()}`, inputs: runInputs, query, prompt: runPrompt, ...(message ? { message } : {}) });
-        if (current()) { setRun(created); setNotice('已提交本次草稿测试；使用点击时的画布快照'); }
+        if (current()) { setRun(created); setNotice('试运行已提交。后续编辑不会改变这次运行。'); }
       }
       return current();
     } catch (e) {
@@ -402,9 +402,13 @@ function Studio({ fileClient=workflowFileClient,onWorkflowImported,createOnOpen=
         const message = messageOf(e);
         const failure = e as { code?: string; details?: { errors?: { node_id?: string }[] } };
         if (failure?.code === 'INVALID_WORKFLOW') {
-          const nodeId = failure.details?.errors?.[0]?.node_id;
-          if (nodeId && snapshot.nodes.some(item => item.id === nodeId)) setGraphIssue({ nodeId, message });
-          setGraphError(message);
+          const problems=failure.details?.errors;
+          const nodeId=Array.isArray(problems)?problems.find(issue=>snapshot.nodes.some(item=>item.id===issue?.node_id))?.node_id:undefined;
+          const target=snapshot.nodes.find(item=>item.id===nodeId);
+          const label=target?.ui?.label || catalog.items.find(d=>d.type===target?.type)?.label;
+          const detail=label?'「'+label+'」'+message:message;
+          if(target)setGraphIssue({ nodeId:target.id, message:detail });
+          setGraphError(detail);
         } else if (kind !== 'test') setError(message);
         if (kind === 'test') {
           setRunError(message);
@@ -416,7 +420,7 @@ function Studio({ fileClient=workflowFileClient,onWorkflowImported,createOnOpen=
     finally { if (current()) { actionPending.current = false; setBusy(''); } }
   };
   const persistNodeConfiguration = async (next:WorkflowDefinition,change?:NodeSettingsChange):Promise<WorkflowDefinition> => {
-    if(readOnly)throw Error('当前资源为只读权限');
+    if(readOnly)throw Error('你可以查看这个流程。要保存或发布，请联系负责人开通编辑权限。');
     if(actionPending.current||busy)throw Error('当前正在保存或运行，请稍后重试');
     const token=serial.current,epoch=accountEpoch();const current=()=>alive.current&&token===serial.current&&epoch===accountEpoch();
     actionPending.current=true;setBusy('node-save');
@@ -475,7 +479,7 @@ function Studio({ fileClient=workflowFileClient,onWorkflowImported,createOnOpen=
   const showRunResult = () => { setResultOpen(true); setRunTab('results'); };
   const focusConfiguration = () => {
     const id = nodeDraftDirty ? node?.id : pendingAdapter?.id || graphIssue?.nodeId || node?.id || workflow?.nodes[0]?.id;
-    if (id) { setSelected([id]); showInspector('node'); void fitView({ nodes: [{ id }], padding: .3, maxZoom: 1, duration: 180 }); }
+    if (id) { setResultOpen(false);setSelected([id]); showInspector('node'); void fitView({ nodes: [{ id }], padding: .3, maxZoom: 1, duration: 180 }); }
   };
   const actionButtons = {
     save: <button key="save" className={nextStep.action==='save'?styles.primary:undefined} disabled={readOnly||Boolean(busy)||hasInvalid||nodeDraftDirty} title={graphBlock||'保存工作流（Ctrl / ⌘ + S）'} onClick={requestSave}>保存</button>,
@@ -488,7 +492,7 @@ function Studio({ fileClient=workflowFileClient,onWorkflowImported,createOnOpen=
     : nextStep.action==='configure' ? <button className={styles.primary} disabled={Boolean(busy)} onClick={focusConfiguration}>查看节点配置</button>
     : nextStep.action==='migration' ? <button className={styles.primary} disabled={!workflow?.graph_sha256||Boolean(busy)} onClick={()=>void finishMigration()}>完成迁移检查</button>
     : nextStep.action==='results' ? <button className={styles.primary} onClick={showRunResult}>查看运行结果</button>
-    : nextStep.action==='workbench'&&onNavigate ? <button className={styles.primary} disabled={Boolean(busy)} onClick={()=>void navigatePage('workbench')}>打开工作台</button>
+    : nextStep.action==='workbench'&&onNavigate ? <button className={styles.primary} disabled={Boolean(busy)} onClick={()=>void navigatePage(applicationAssetId?'?page=workbench&project='+encodeURIComponent(applicationAssetId):'workbench')}>打开工作台</button>
     : null;
   const graphShortcuts = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!workflow || event.defaultPrevented || event.altKey || !(event.ctrlKey || event.metaKey)) return;
@@ -503,7 +507,7 @@ function Studio({ fileClient=workflowFileClient,onWorkflowImported,createOnOpen=
       changeHistory(key === 'y' || event.shiftKey ? 'redo' : 'undo');
     }
   };
-  const testNodeReason = nodeDraftDirty ? '请先保存节点配置或取消编辑，再测试当前节点' : !node ? '请先选择节点' : !registry ? '节点能力目录未连接' : definition?.status === 'unavailable' ? readinessReason(definition) : legacy ? '请先转换为 v2 副本再测试节点' : Object.entries(invalid).some(([key, value]) => value && key.endsWith(`-${node.id}`)) ? '请先修正当前节点配置' : (definition?.config_schema.required || []).some(key => node.config?.[key] === undefined || node.config?.[key] === '') ? '请先填写当前节点的必填配置' : (definition?.input_schema.required || []).some(key => node.inputs?.[key] === undefined || node.inputs?.[key]?.$ref === '') ? '请先填写当前节点的必填输入或变量引用' : '';
+  const testNodeReason = nodeDraftDirty ? '请先保存节点配置或取消编辑，再测试当前节点' : !node ? '请先选择节点' : !registry ? '请先刷新节点目录' : definition?.status === 'unavailable' ? readinessReason(definition) : legacy ? '请先转换为 v2 副本再测试节点' : Object.entries(invalid).some(([key, value]) => value && key.endsWith(`-${node.id}`)) ? '请先修正当前节点配置' : (definition?.config_schema.required || []).some(key => node.config?.[key] === undefined || node.config?.[key] === '') ? '请先填写当前节点的必填配置' : (definition?.input_schema.required || []).some(key => node.inputs?.[key] === undefined || node.inputs?.[key]?.$ref === '') ? '请先填写当前节点的必填输入或变量引用' : '';
   const runSingleNode = async (inputs: ObjectValue, pools: TestVariables, checked: CheckedTestTarget) => {
     if (!workflow || !testNode || nodeDraftDirty || busy || actionPending.current || runControlPending.current || isPendingRun(run)) return;
     if (!checked || JSON.stringify(checked.workflow) !== JSON.stringify(workflow)) throw new Error('草稿已变化，请重新检查测试目标');
@@ -518,7 +522,7 @@ function Studio({ fileClient=workflowFileClient,onWorkflowImported,createOnOpen=
       if (!current()) return;
       if (!matchesTestIdentity(created.execution_identity, checked.description)) throw new Error('运行返回的测试目标不一致，已忽略此结果，请查看运行记录');
       expectedTarget.current = checked.description;
-      setRun(created); setTestNode(null); setSubflowId(''); setNotice('已提交当前作用域节点测试，外围、上游和兄弟节点不会执行');
+      setRun(created); setTestNode(null); setSubflowId(''); setNotice('正在单独测试这个节点。其他分支和前面的节点不会运行。');
     } catch (error) { if (current()) { setRunError(messageOf(error)); throw new Error(messageOf(error)); } }
     finally { if (current()) { actionPending.current = false; setBusy(''); } }
   };
@@ -647,13 +651,13 @@ function Studio({ fileClient=workflowFileClient,onWorkflowImported,createOnOpen=
       {resourcesLoading && <span className={styles.statusText} role="status">资源目录正在加载</span>}
       {(error || graphError || notice || registryError || legacy) && <div className={styles.banners}>
         {error && <div className={styles.alert} role="alert">{error}<button type="button" className={styles.bannerClose} aria-label="关闭操作提示" onClick={() => setError('')}>×</button></div>}
-        {graphError && <div className={styles.alert} role="alert">{graphError} {graphIssue && <button onClick={() => { setSelected([graphIssue.nodeId]); showInspector('node'); void fitView({ nodes: [{ id: graphIssue.nodeId }], padding: .3, maxZoom: 1, duration: 180 }); }}>定位节点</button>}<button type="button" className={styles.bannerClose} aria-label="关闭校验提示" onClick={() => setGraphError('')}>×</button></div>}
+        {graphError && <div className={styles.alert} role="alert">{graphError} {graphIssue && <button disabled={!!busy} onClick={focusConfiguration}>定位节点</button>}<button type="button" className={styles.bannerClose} aria-label="关闭校验提示" onClick={() => setGraphError('')}>×</button></div>}
         {notice && <div className={styles.notice} role="status">{notice}<button type="button" className={styles.bannerClose} aria-label="关闭状态提示" onClick={() => setNotice('')}>×</button></div>}
         {registryError && <details className={styles.warning}><summary>节点目录暂不可用</summary>{registryError} <button onClick={refreshRegistry}>重试</button></details>}
-        {legacy && <details className={styles.warning}><summary>兼容模式</summary><button disabled={!registry || Boolean(busy)} onClick={() => leaveTo(() => { if (registry) open(convertLegacy(workflow, registry), false); })}>转换为v2副本</button></details>}
+        {legacy && <details className={styles.warning}><summary>兼容模式</summary><button disabled={!registry || Boolean(busy)} onClick={() => leaveTo(() => { if (registry) open(convertLegacy(workflow, registry), false); })}>另存为新版流程</button></details>}
       </div>}
       <CanvasWorkspace inspectorOpen={inspectorOpen} onInspectorOpenChange={open=>{if(!open&&nodeDraftDirty)return;setInspectorOpen(open);}} library={<NodeLibrary catalog={catalog} connected={Boolean(registry)} count={workflow.nodes.length} legacy={legacy} busy={Boolean(busy)||nodeDraftDirty} search={search} onSearch={setSearch} onRefresh={() => { refreshRegistry(); refreshVariables(); refreshResources().catch(e => setError(messageOf(e))); }} onAdd={add} />} inspector={<aside className={styles.inspector}><div className={styles.tabs}>{(['node', 'workflow'] as const).map(t => <button key={t} className={tab === t ? styles.activeTab : ''} disabled={nodeDraftDirty && t !== tab} onClick={() => showInspector(t)}>{({ node: '节点属性', workflow: '流程与变量', test: '测试输入' })[t]}</button>)}</div><fieldset disabled={Boolean(busy)} className={styles.inspectorBody} tabIndex={0} aria-label="属性与测试内容">
-          {tab === 'node' && (node ? <div key={node.id}><fieldset disabled={readOnly} style={{border:0,padding:0}}><NodeDraftPanel heading={<h2>{node.ui?.label || definition?.label || "节点属性"}</h2>} tools={<><details className={styles.details}><summary>节点技术标识</summary><code>{node.id} · {node.type}</code></details><details className={styles.details}><summary>节点测试与能力</summary><div className={styles.readiness} data-state={definition?.status}>{node.type==='llm'&&definition?.status==='needs_configuration'?<>模型以可用目录为准，配置仍需校验与实际运行。{canManageModels&&onNavigate&&<small><button type="button" className={styles.linkButton} onClick={()=>navigatePage('models')}>模型管理 ↗</button></small>}</>:<>{stateLabels[definition?.status || 'unavailable']}{definition?.reason && <small>{readinessReason(definition)}</small>}</>}</div><button disabled={readOnly||!executeAllowed||Boolean(testNodeReason) || Boolean(busy) || isPendingRun(run)} title={testNodeReason || '仅测试当前节点'} onClick={() => { setTestScopePath([]); setTestNode(clone(node)); }}>▷ 测试此节点</button>{testNodeReason && <p className={styles.hint}>{testNodeReason}</p>}</details></>} currentMessage={message} saveScopeNote={!workflow.id?"首次保存会创建工作流，包含当前画布结构与本节点配置。":!JSON.parse(baseline||'{"nodes":[]}').nodes?.some((item:WorkflowNode)=>item.id===node.id)?"这是新增节点：保存会同时提交当前已添加的节点与连线，不包含其他面板未提交草稿。":"保存本节点与当前画布连线，其它节点的配置保持不变。"} key={`${session}:${node.id}`} node={node} workflow={workflow} registry={catalog} resources={resources} variables={variables} onCommit={async(next,change)=>{await persistNodeConfiguration(next,change);}} onCancel={()=>{setSelected([]);setInspectorOpen(false);}} onDirtyChange={setNodeDraftDirty} knowledgeScope={agent?.knowledge_resources} dataScope={agent?.data_resources} canManageModels={canManageModels} onManageModels={onNavigate?()=>navigatePage('models'):undefined}/></fieldset><NodeVariableList variables={variables} error={variableError} onCopy={ref => { navigator.clipboard?.writeText(JSON.stringify({ $ref: ref })).then(() => setNotice('变量引用已复制')).catch(e => setError(messageOf(e))); }} /><details className={styles.details}><summary>输出字段与端口</summary><NodeOutputPreview workflow={workflow} node={node} definition={definition} /><small>输出端口：{outputPorts(node, definition).join(' / ') || '终端节点'}</small></details>{['iteration', 'loop'].includes(node.type) && <><button disabled={readOnly||!registry || nodeDraftDirty} onClick={() => setSubflowId(node.id)}>编辑可视子流程 ↗</button><p className={styles.hint}>子流程可拖节点、连线和填写表单。迭代可引用当前项/序号，循环可引用当前状态/序号；外层连线仍禁止环路。</p></>}</div> : <div className={styles.empty}>选择一个节点查看配置与变量。</div>)}
+          {tab === 'node' && (node ? <div key={node.id}><fieldset disabled={readOnly} style={{border:0,padding:0}}><NodeDraftPanel heading={<h2>{node.ui?.label || definition?.label || "节点属性"}</h2>} tools={<><details className={styles.details}><summary>节点技术标识</summary><code>{node.id} · {node.type}</code></details><details className={styles.details}><summary>节点测试与能力</summary><div className={styles.readiness} data-state={definition?.status}>{node.type==='llm'&&definition?.status==='needs_configuration'?<>模型以可用目录为准。先在下方选择模型。没有可选项时，可另开页面添加。{canManageModels&&onNavigate&&<small><button type="button" className={styles.linkButton} onClick={()=>window.open('?page=models','_blank','noopener,noreferrer')}>模型管理 ↗</button></small>}</>:<>{stateLabels[definition?.status || 'unavailable']}{definition?.reason && <small>{readinessReason(definition)}</small>}</>}</div><button disabled={readOnly||!executeAllowed||Boolean(testNodeReason) || Boolean(busy) || isPendingRun(run)} title={testNodeReason || '仅测试当前节点'} onClick={() => { setTestScopePath([]); setTestNode(clone(node)); }}>▷ 测试此节点</button>{testNodeReason && <p className={styles.hint}>{testNodeReason}</p>}</details></>} currentMessage={message} saveScopeNote={!workflow.id?"首次保存会创建工作流，包含当前画布结构与本节点配置。":!JSON.parse(baseline||'{"nodes":[]}').nodes?.some((item:WorkflowNode)=>item.id===node.id)?"这是新增节点：保存会同时提交当前已添加的节点与连线，不包含其他面板未提交草稿。":"保存本节点与当前画布连线，其它节点的配置保持不变。"} key={`${session}:${node.id}`} node={node} workflow={workflow} registry={catalog} resources={resources} variables={variables} onCommit={async(next,change)=>{await persistNodeConfiguration(next,change);}} onCancel={()=>{setSelected([]);setInspectorOpen(false);}} onDirtyChange={setNodeDraftDirty} knowledgeScope={agent?.knowledge_resources} dataScope={agent?.data_resources} canManageModels={canManageModels} onManageModels={onNavigate?()=>navigatePage('models'):undefined}/></fieldset><NodeVariableList variables={variables} error={variableError} onCopy={ref => { navigator.clipboard?.writeText(JSON.stringify({ $ref: ref })).then(() => setNotice('变量引用已复制')).catch(e => setError(messageOf(e))); }} /><details className={styles.details}><summary>输出字段与端口</summary><NodeOutputPreview workflow={workflow} node={node} definition={definition} /><small>输出端口：{outputPorts(node, definition).join(' / ') || '终端节点'}</small></details>{['iteration', 'loop'].includes(node.type) && <><button disabled={readOnly||!registry || nodeDraftDirty} onClick={() => setSubflowId(node.id)}>编辑可视子流程 ↗</button><p className={styles.hint}>子流程可拖节点、连线和填写表单。迭代可引用当前项/序号，循环可引用当前状态/序号；外层连线仍禁止环路。</p></>}</div> : <div className={styles.empty}>选择一个节点查看配置与变量。</div>)}
           {tab === 'workflow' && <><h2>流程设置</h2><p className={styles.hint}>输入、变量和执行限制随流程保存在服务器。</p><h3>业务输入字段</h3><SchemaDefinition onValidity={valid('inputDefinition')} value={workflow.input_schema || { type: 'object' }} onChange={input_schema => mutate(w => ({ ...w, input_schema }))} /><UserVariables onChange={setCustomUserVariables}/><h3>流程全局变量</h3><SchemaDefinition onValidity={valid('variableDefinition')} label="全局变量" value={{ type: 'object', properties: workflow.variables || {} }} onChange={schema => {try{const next=redefineVariables(workflow,schema.properties||{});mutate(()=>next);}catch(e){setError(messageOf(e));}}} /><label className={styles.field}><span>并行执行上限</span><input type="number" min={1} max={4} value={workflow.limits?.max_concurrency ?? 4} onChange={e => { if (e.target.value) mutate(w => ({ ...w, limits: { ...w.limits, max_concurrency: Math.max(1, Math.min(4, Number(e.target.value))) } })); }} /></label><details className={styles.details}><summary>高级输入与变量结构</summary><JsonEditor label="流程输入结构" value={workflow.input_schema || { type: 'object' }} onChange={input_schema => mutate(w => ({ ...w, input_schema }))} onValidity={valid('schema')} /><JsonEditor label="流程变量声明" value={workflow.variables || {}} onChange={variables => mutate(w => ({ ...w, variables }))} onValidity={valid('variables')} /><JsonEditor label="执行限制" value={workflow.limits || {}} onChange={limits => mutate(w => ({ ...w, limits }))} onValidity={valid('limits')} /></details><details className={styles.details}><summary>完整流程 JSON（高级查看）</summary><pre>{JSON.stringify(workflow, null, 2)}</pre>{fileClient&&<button onClick={()=>setFileMode('export')}>选择格式并检查导出</button>}</details></>}
         </fieldset></aside>}>
 <main className={styles.canvasColumn}><div ref={canvas} className={styles.canvas} onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }} onDrop={e => { e.preventDefault(); const def = catalog.items.find(d => d.type === e.dataTransfer.getData('application/workflow-node')); if (def) add(def, screenToFlowPosition({ x: e.clientX, y: e.clientY })); }}>
@@ -666,14 +670,18 @@ function Studio({ fileClient=workflowFileClient,onWorkflowImported,createOnOpen=
               ? {kind:'workflow' as const,id:workflow.id} : undefined;
             window.open(runHref(scope,run.id), '_blank', 'noopener,noreferrer');
           }}>查看本次运行 ↗</button>}
-          {canReadRuns && (workflow.id || agentId || onNavigate) && <button onClick={() => (workflow.id || agentId) ? leaveTo(() => location.assign(runHref(agentId ? {kind:'agent',id:agentId} : {kind:'workflow',id:workflow.id!}))) : navigatePage('runs')}>运行记录 ↗</button>}</div>
-          {runTab === 'inputs' ? <div className={styles.runInputForm}><fieldset disabled={Boolean(busy)} className={styles.testFieldset}>
+          {canReadRuns && (workflow.id || agentId || onNavigate) && <button onClick={() => {
+            const target=runHref(agentId?{kind:'agent',id:agentId}:workflow.id?{kind:'workflow',id:workflow.id}:undefined);
+            if(onNavigate)return navigatePage(workflow.id||agentId?target:'runs');return leaveTo(()=>location.assign(target));
+          }}>运行记录 ↗</button>}</div>
+          {runTab === 'inputs' ? <div className={styles.runInputForm}>{runError&&<p role="alert" className={styles.errorText}>{runError} {graphIssue&&<button onClick={focusConfiguration}>查看出错节点</button>}</p>}<fieldset disabled={Boolean(busy)} className={styles.testFieldset}>
             {!legacy && testLayout?.useMessage && <MessageComposer key={`${session}:${identityKey || 'session'}`} optional={!embedded&&workflow.nodes.some(node=>node.type==='start')} value={message} onChange={setMessage} disabled={Boolean(busy)} identityKey={identityKey} onUploadingChange={setUploading} />}
             {(Object.keys(testLayout?.schema.properties||{}).length>0||testLayout?.schema.additionalProperties!==false)&&<SchemaFields label="试运行输入" schema={testLayout!.schema} value={testInputs} onChange={setTestInputs} variables={[]} resources={resources} onValidity={valid('test-business')} />}
             {!!difyFileInputs(workflow).length && <DifyRunFiles key={`${session}:${identityKey || 'session'}`} workflow={workflow} inputs={testInputs} onUploadingChange={setUploading} onFile={(name,value)=>setTestInputs(previous=>{const next={...previous};if(value===undefined)delete next[name];else next[name]=value;return next;})}/>}
             {!embedded && !testLayout?.useMessage && !Object.keys(workflow.input_schema?.properties||{}).length && <label className={styles.field}><span>任务描述</span><textarea rows={2} value={prompt} onChange={e => setPrompt(e.target.value)} /></label>}
             <details className={styles.details}><summary>高级运行参数</summary>{!embedded&&(testLayout?.useMessage||Object.keys(workflow.input_schema?.properties||{}).length>0)&&<label className={styles.field}><span>任务描述</span><textarea rows={2} value={prompt} onChange={e=>setPrompt(e.target.value)} /></label>}<JsonEditor label="流程输入值" value={testInputs} onChange={setTestInputs} onValidity={valid('test-inputs')} /><JsonEditor label="财务查询条件" value={query} onChange={setQuery} onValidity={valid('test-query')} /></details>
-            {runError&&<p role="alert" className={styles.errorText}>{runError}</p>}
+
+            {hasInvalidTestInputs&&<p role="alert" className={styles.errorText}>请补全标记的输入，或展开「高级运行参数」检查格式。修改试运行输入不会改动草稿。</p>}
             <button className={styles.primary} disabled={testDisabled||hasInvalidTestInputs} onClick={() => action('test')}>▷ 开始试运行</button>
           </fieldset></div> : <>
             {run && <details className={styles.details}><summary>运行详情</summary><div className={styles.executionIdentity}><span>{run.execution_identity?.kind === 'node_test' ? '本次节点测试' : run.execution_identity?.kind === 'draft' ? '本次草稿' : '本次运行'}</span><code>{run.id}</code>{runScopePath.length > 0 && <span>子流程 {runScopePath.join(' / ')}</span>}{run.execution_identity?.graph_sha256 && <small>快照 {run.execution_identity.graph_sha256.slice(0, 12)}</small>}{run.execution_identity?.revision && <small>版本标记 {run.execution_identity.revision}</small>}</div></details>}

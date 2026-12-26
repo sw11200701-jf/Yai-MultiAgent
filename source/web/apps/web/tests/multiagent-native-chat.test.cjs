@@ -50,6 +50,9 @@ test('chat shows named native calls alongside known tools and the streamed answe
     } finally { finish(); }
   }
   const Chat = load('components/multiagent-chat.tsx', {
+    './answer-tools':load('components/answer-tools.tsx'),
+    './task-sources':load('components/task-sources.tsx',{antd:ui,'@/lib/api':{},'@/lib/errors':load('lib/errors.ts')}),
+    './answer-sources':load('components/answer-sources.tsx',{'./answer-body':Answer,antd:ui,'@/lib/api':{},'@/lib/errors':load('lib/errors.ts')}),
     './answer-body': Answer,
     antd: ui,
     '@/lib/api': {request, currentIdentityEpoch: () => 1},
@@ -58,7 +61,7 @@ test('chat shows named native calls alongside known tools and the streamed answe
     './multiagent-chat.module.css': {},
   }, {document, window, TextDecoderStream}).default;
   let renderer;
-  await act(async () => { renderer = create(React.createElement(Chat)); });
+  await act(async () => { renderer = create(React.createElement(Chat,{canSeeRuns:true,canSeeProjects:true})); });
   try {
     await act(() => renderer.root.findByType('ui-TextArea').props.onChange({target: {value: '统计 abc'}}));
     await act(async () => {
@@ -68,11 +71,14 @@ test('chat shows named native calls alongside known tools and the streamed answe
     const tags = renderer.root.findAllByType('ui-Tag').map(tag => text(tag.props.children));
     assert.deepEqual(tags, ['已接收任务', '正在查找插件与 Skill', '已请求原生工具 · yai_sample_count',
       '查找可复用的智能体和工作流', '创建并试跑私有草稿', '已创建私有草稿', '试跑成功']);
-    assert.match(text(renderer.toJSON()), /发布需在 AI 工作室手动确认/);
+    assert.match(text(renderer.toJSON()), /仅自己可见，需要发布时请在 AI 工作室确认/);
     const links = renderer.root.findAllByType('a').map(a => a.props.href);
     assert.ok(links.includes('?page=runs&workflow=workflow_123&run=run_123'));
     assert.ok(links.includes('?page=agents&workflow=workflow_123&view=canvas'));
     assert.match(text(renderer.toJSON()), /共 3 个字符/);
+    await act(async()=>{renderer.update(React.createElement(Chat,{canSeeRuns:false,canSeeProjects:false}));});
+    assert.equal(renderer.root.findAllByType('a').filter(link=>/^\?page=(agents|runs)/.test(link.props.href||'')).length,0);
+    assert.match(text(renderer.toJSON()), /草稿仅自己可见，尚未发布/);
   } finally { await act(() => renderer.unmount()); }
 });
 
@@ -95,12 +101,15 @@ test('a long draft trial follows its original run and never submits a second tas
     return consume(new Response(events.map(event => JSON.stringify(event)+'\n').join('')));
   }
   const Chat=load('components/multiagent-chat.tsx', {
+    './answer-tools':load('components/answer-tools.tsx'),
+    './task-sources':load('components/task-sources.tsx',{antd:ui,'@/lib/api':{},'@/lib/errors':load('lib/errors.ts')}),
+    './answer-sources':load('components/answer-sources.tsx',{'./answer-body':Answer,antd:ui,'@/lib/api':{},'@/lib/errors':load('lib/errors.ts')}),
     './answer-body': Answer,
     antd:ui, '@/lib/api':{request,currentIdentityEpoch:()=>1}, '@/lib/errors':load('lib/errors.ts'),
     '@/lib/run-links':load('lib/run-links.ts'), './multiagent-chat.module.css':{},
   },{document,window,TextDecoderStream}).default;
   let renderer;
-  await act(async()=>{ renderer=create(React.createElement(Chat)); });
+  await act(async()=>{ renderer=create(React.createElement(Chat,{canSeeRuns:true,canSeeProjects:true})); });
   try {
     await act(()=>renderer.root.findByType('ui-TextArea').props.onChange({target:{value:'使用工单助手'}}));
     await act(async()=>{ renderer.root.findByType('form').props.onSubmit({preventDefault(){}}); });
