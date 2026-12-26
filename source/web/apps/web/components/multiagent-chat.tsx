@@ -1,7 +1,9 @@
 'use client';
+import {revealComposer} from './reveal-composer';
 import type {ReactNode} from 'react';
 import {App, Dropdown, Modal, Popconfirm} from 'antd';
-import {ArrowUpOutlined, AuditOutlined, CloseOutlined, CommentOutlined, EditOutlined, FormOutlined, LineChartOutlined, PartitionOutlined, SettingOutlined} from '@ant-design/icons';
+import {ArrowUpOutlined, CloseOutlined, CommentOutlined, EditOutlined, FormOutlined, SettingOutlined} from '@ant-design/icons';
+import TaskSymbol from './task-symbol';
 import TaskSources from './task-sources';
 import AnswerTools from './answer-tools';
 import {AnswerSources,readableAnswer,type Source} from './answer-sources';
@@ -31,9 +33,9 @@ const labels: Record<string, string> = {
 };
 
 const starters=[
-  {title:'预测现金流',icon:<LineChartOutlined/>,text:'请查找资金收支台账，按周预测未来四周的可用现金。用表格列出期初余额、预计流入、预计流出和期末余额，标明可能出现缺口的日期。只使用有依据的数据，缺少资料时先问我。'},
-  {title:'审核报销',icon:<AuditOutlined/>,text:'请对照已发布的差旅报销制度，核对本月报销台账。按单据列出疑点、对应条款和需要补交的凭证，并注明来源。找不到依据的项目请标为待确认。'},
-  {title:'对比融资方案',icon:<PartitionOutlined/>,text:'请根据可查到的融资报价，对比各方案的实际到账金额、综合成本和提前还款限制，先说主要差异，再用表格列出依据和需要确认的问题。不要补造缺失的数据。'},
+  {title:'预测现金流',text:'请查找资金收支台账，按周预测未来四周的可用现金。用表格列出期初余额、预计流入、预计流出和期末余额，标明可能出现缺口的日期。只使用有依据的数据，缺少资料时先问我。'},
+  {title:'审核报销',text:'请对照已发布的差旅报销制度，核对本月报销台账。按单据列出疑点、对应条款和需要补交的凭证，并注明来源。找不到依据的项目请标为待确认。'},
+  {title:'对比融资方案',text:'请根据可查到的融资报价，对比各方案的实际到账金额、综合成本和提前还款限制，先说主要差异，再用表格列出依据和需要确认的问题。不要补造缺失的数据。'},
 ];
 function ApprovalParameters({data}:{data:Json}){
   const fields=Object.entries(data||{});
@@ -59,7 +61,7 @@ function TaskProgress() {
     return () => window.clearInterval(timer);
   }, []);
   const elapsed = Math.floor(seconds / 60) + ' 分 ' + (seconds % 60) + ' 秒';
-  return <div data-task-wait="" style={{display:'flex',alignItems:'baseline',gap:10,flexWrap:'wrap',color:'#446083',fontSize:13}}>
+  return <div data-task-wait="" style={{display:'flex',alignItems:'baseline',gap:10,flexWrap:'wrap',color:'var(--text-muted)',fontSize:13}}>
     <span role="status">{seconds < 20 ? '正在处理…' : '还在等待处理结果，保留此页即可，无需重复发送。'}</span>
     <span aria-hidden style={{fontVariantNumeric:'tabular-nums'}}>{seconds < 60 ? seconds+' 秒' : elapsed}</span>
   </div>;
@@ -350,7 +352,7 @@ export default function MultiagentChat({canConfigure=false, onSetup, revision=0,
     requestAnimationFrame(()=>{
       input.focus({preventScroll:true});
       input.setSelectionRange(input.value.length,input.value.length);
-      input.scrollIntoView({block:'nearest'});
+      revealComposer(input);
     });
   }
   function insert(text:string){
@@ -458,9 +460,9 @@ export default function MultiagentChat({canConfigure=false, onSetup, revision=0,
     {!turns.length&&status?.available&&<section className="task-options" aria-label="任务示例">
       <div className="task-options-label"><span>试试这些任务</span></div>
       <div className="task-list">
-        {starters.map((item,i)=><button className="task-tile" data-tint={i} key={item.title}
+        {starters.map((item,i)=><button className="task-tile" key={item.title}
           type="button" disabled={busy} title={item.text} aria-label={item.title} onClick={()=>insert(item.text)}>
-          <span className="task-symbol">{item.icon}</span>
+          <TaskSymbol name={item.title}/>
           <span className="task-summary"><strong>{item.title}</strong><small>
             {['按周查看余额和资金缺口','对照制度标出疑点','比较到账金额和成本'][i]}
           </small></span>

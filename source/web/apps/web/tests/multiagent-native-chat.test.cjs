@@ -50,6 +50,8 @@ test('chat shows named native calls alongside known tools and the streamed answe
     } finally { finish(); }
   }
   const Chat = load('components/multiagent-chat.tsx', {
+    './reveal-composer':load('components/reveal-composer.ts'),
+    './task-symbol':load('components/task-symbol.tsx'),
     './answer-tools':load('components/answer-tools.tsx'),
     './task-sources':load('components/task-sources.tsx',{antd:ui,'@/lib/api':{},'@/lib/errors':load('lib/errors.ts')}),
     './answer-sources':load('components/answer-sources.tsx',{'./answer-body':Answer,antd:ui,'@/lib/api':{},'@/lib/errors':load('lib/errors.ts')}),
@@ -101,6 +103,8 @@ test('a long draft trial follows its original run and never submits a second tas
     return consume(new Response(events.map(event => JSON.stringify(event)+'\n').join('')));
   }
   const Chat=load('components/multiagent-chat.tsx', {
+    './reveal-composer':load('components/reveal-composer.ts'),
+    './task-symbol':load('components/task-symbol.tsx'),
     './answer-tools':load('components/answer-tools.tsx'),
     './task-sources':load('components/task-sources.tsx',{antd:ui,'@/lib/api':{},'@/lib/errors':load('lib/errors.ts')}),
     './answer-sources':load('components/answer-sources.tsx',{'./answer-body':Answer,antd:ui,'@/lib/api':{},'@/lib/errors':load('lib/errors.ts')}),

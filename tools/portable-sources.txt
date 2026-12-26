@@ -289,6 +289,7 @@ source/api/services/api/app/provenance/core.py
 source/api/services/api/app/rbac.py
 source/api/services/api/app/rbac_migration.py
 source/api/services/api/app/reporting/__init__.py
+source/api/services/api/app/reporting/annual-chart-font.txt
 source/api/services/api/app/reporting/assets/document-base-v1.pptx
 source/api/services/api/app/reporting/completed_documents.py
 source/api/services/api/app/reporting/document_artifacts.py
@@ -414,6 +415,7 @@ source/web/apps/web/components/plugin-curl-import.tsx
 source/web/apps/web/components/providers.tsx
 source/web/apps/web/components/publication-access-check.tsx
 source/web/apps/web/components/result-content.tsx
+source/web/apps/web/components/reveal-composer.ts
 source/web/apps/web/components/role-resource-policy.tsx
 source/web/apps/web/components/roles.tsx
 source/web/apps/web/components/run-answer.tsx
@@ -438,6 +440,7 @@ source/web/apps/web/components/space-role-editor.tsx
 source/web/apps/web/components/table-import.tsx
 source/web/apps/web/components/task-choice.tsx
 source/web/apps/web/components/task-sources.tsx
+source/web/apps/web/components/task-symbol.tsx
 source/web/apps/web/components/tool-binding.tsx
 source/web/apps/web/components/tool-catalog-details.tsx
 source/web/apps/web/components/tool-catalog.tsx
@@ -540,6 +543,7 @@ source/web/apps/web/lib/permissions.ts
 source/web/apps/web/lib/plugin-curl-client.ts
 source/web/apps/web/lib/plugin-draft.ts
 source/web/apps/web/lib/plugin-test.ts
+source/web/apps/web/lib/report-files.ts
 source/web/apps/web/lib/run-links.ts
 source/web/apps/web/lib/run-snapshot.ts
 source/web/apps/web/lib/semantic-document-client.ts
@@ -612,6 +616,7 @@ source/web/apps/web/tests/conversation-inputs.test.cjs
 source/web/apps/web/tests/dsh-native-market.test.cjs
 source/web/apps/web/tests/multiagent-native-chat.test.cjs
 source/web/apps/web/tests/openapi-import.test.cjs
+source/web/apps/web/tests/report-files.test.cjs
 source/web/apps/web/tests/ts-loader.cjs
 source/web/apps/web/tests/ui-harness.cjs
 source/web/apps/web/tests/workbench-application-20261028.test.cjs
@@ -646,6 +651,7 @@ tests/knowledge_search_smoke.py
 tests/model_credentials_docs_smoke.py
 tests/model_network_smoke.py
 tests/native_launcher_peers.py
+tests/office_export_smoke.py
 tests/platform_api_smoke.py
 tests/platform_database_smoke.py
 tests/portable_release.py
